@@ -8,6 +8,14 @@
    ============================================================ */
 
 import { UNITS_PER_FOOT, formatFeet } from './symbols.js';
+import {
+  normalizeNorthAngle,
+  getRoomCeilingHeightFt,
+  getRoomCeilingStyle,
+  getItemElevationFt,
+  defaultMountForSymbol,
+  resolveContainingRoom,
+} from './bim-link.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -275,6 +283,54 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
     return out;
   }
 
+  function buildPrismFaces(b, cx, cy, w, d, z0, z1, angleDeg = 0) {
+    const rad = ((Number(angleDeg) || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const hw = Math.max(2, w / 2);
+    const hd = Math.max(2, d / 2);
+    const localPts = [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, hd],
+      [-hw, hd],
+    ];
+    const c0 = localPts.map(([lx, ly]) => ({
+      x: cx + (lx * cos) - (ly * sin),
+      y: cy + (lx * sin) + (ly * cos),
+      z: z0,
+    }));
+    const c1 = c0.map(p => ({ x: p.x, y: p.y, z: z1 }));
+    const faceDefs = [
+      { pts: [c0[0], c0[1], c1[1], c1[0]], shade: 0.95 },
+      { pts: [c0[1], c0[2], c1[2], c1[1]], shade: 0.85 },
+      { pts: [c0[2], c0[3], c1[3], c1[2]], shade: 0.78 },
+      { pts: [c0[3], c0[0], c1[0], c1[3]], shade: 0.72 },
+      { pts: [c1[0], c1[1], c1[2], c1[3]], shade: 1.08 },
+    ];
+    const out = [];
+    faceDefs.forEach((f) => {
+      const proj = f.pts.map(pt => projectWith(b, pt.x, pt.y, pt.z));
+      if (proj.some(p => !p)) return;
+      const depth = proj.reduce((s, p) => s + p.depth, 0) / proj.length;
+      out.push({ pts: proj, shade: f.shade, depth });
+    });
+    out.sort((a, c) => c.depth - a.depth);
+    return out;
+  }
+
+  function assetPaletteColor(symKey, kind, text, isSelected) {
+    if (isSelected) return { fill: [96, 165, 250], stroke: '#2563eb' };
+    const low = `${symKey} ${kind} ${text}`.toLowerCase();
+    if (/lamp|light|chandelier|pendant|sconce|strip/.test(low)) return { fill: [250, 204, 21], stroke: '#ca8a04' };
+    if (/outlet|plug|switch|dimmer|panel|thermostat/.test(low)) return { fill: [34, 197, 94], stroke: '#15803d' };
+    if (/computer|laptop|cluster|router|monitor|tv/.test(low)) return { fill: [56, 189, 248], stroke: '#0369a1' };
+    if (/camera|smoke|motion/.test(low)) return { fill: [251, 146, 60], stroke: '#c2410c' };
+    if (/smart-speaker|speaker/.test(low)) return { fill: [236, 72, 153], stroke: '#be185d' };
+    if (kind === 'plumbing' || /sink|toilet|shower|bath|drain/.test(low)) return { fill: [96, 165, 250], stroke: '#1d4ed8' };
+    return { fill: [148, 163, 184], stroke: '#475569' };
+  }
+
   function render() {
     if (!svg) return;
     const state = getState();
@@ -345,6 +401,8 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
       if (kind === 'room') {
         const w = Math.max(60, item.width || 120);
         const h = Math.max(40, item.height || 80);
+        const ceilingHFt = getRoomCeilingHeightFt(item, defaultWallH);
+        const ceilingStyle = getRoomCeilingStyle(item);
         const corners = [
           projectWith(b, item.x, item.y, z0),
           projectWith(b, item.x + w, item.y, z0),
@@ -360,6 +418,8 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
             const attrs = {
               className: `floorplan-3d-room floorplan-3d-item${isSelected ? ' floorplan-selected' : ''}${isLower ? ' floorplan-underlay' : ''}`,
               'data-floorplan-3d-room': String(item.id),
+              'data-ceiling-height': String(ceilingHFt),
+              'data-ceiling-style': ceilingStyle,
               'data-floor': String(fl),
               'data-elevation': String(floorElevFt),
               opacity,
@@ -403,6 +463,87 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
             parent.append(g);
           },
         });
+
+        if (state.showCeilings && isCurrent) {
+          const ceilZ = z0 + ceilingHFt * UNITS_PER_FOOT;
+          const isVaulted = ceilingStyle === 'vaulted' || ceilingStyle === 'cathedral';
+          const ceilCorners = [
+            projectWith(b, item.x, item.y, ceilZ),
+            projectWith(b, item.x + w, item.y, ceilZ),
+            projectWith(b, item.x + w, item.y + h, ceilZ),
+            projectWith(b, item.x, item.y + h, ceilZ),
+          ];
+          const cCenter = projectWith(b, item.x + w / 2, item.y + h / 2, ceilZ + (isVaulted ? 18 : 2));
+          if (ceilCorners.every(Boolean)) {
+            const cDepth = (ceilCorners.reduce((s, p) => s + p.depth, 0) / 4) - 8;
+            let slopeA = null;
+            let slopeB = null;
+            if (isVaulted) {
+              const ridgeZ = ceilZ + 2.5 * UNITS_PER_FOOT;
+              if (w >= h) {
+                const rL = projectWith(b, item.x, item.y + h / 2, ridgeZ);
+                const rR = projectWith(b, item.x + w, item.y + h / 2, ridgeZ);
+                if (rL && rR) {
+                  slopeA = [ceilCorners[0], ceilCorners[1], rR, rL];
+                  slopeB = [ceilCorners[3], ceilCorners[2], rR, rL];
+                }
+              } else {
+                const rT = projectWith(b, item.x + w / 2, item.y, ridgeZ);
+                const rB = projectWith(b, item.x + w / 2, item.y + h, ridgeZ);
+                if (rT && rB) {
+                  slopeA = [ceilCorners[0], ceilCorners[3], rB, rT];
+                  slopeB = [ceilCorners[1], ceilCorners[2], rB, rT];
+                }
+              }
+            }
+            primitives.push({
+              depth: cDepth,
+              draw(parent) {
+                const cg = svgEl('g', {
+                  className: `floorplan-3d-ceiling floorplan-3d-item${isSelected ? ' floorplan-selected' : ''}`,
+                  'data-floorplan-3d-ceiling': String(item.id),
+                  'data-ceiling-height': String(ceilingHFt),
+                  'data-ceiling-style': ceilingStyle,
+                  'data-floor': String(fl),
+                  style: { pointerEvents: 'none' },
+                });
+                if (slopeA && slopeB) {
+                  cg.append(svgEl('polygon', {
+                    points: ptsAttr(slopeA),
+                    fill: 'rgba(186, 230, 253, 0.34)',
+                    stroke: '#38bdf8',
+                    'stroke-width': 1.2,
+                  }));
+                  cg.append(svgEl('polygon', {
+                    points: ptsAttr(slopeB),
+                    fill: 'rgba(125, 211, 252, 0.28)',
+                    stroke: '#38bdf8',
+                    'stroke-width': 1.2,
+                  }));
+                } else {
+                  cg.append(svgEl('polygon', {
+                    points: ptsAttr(ceilCorners),
+                    fill: 'rgba(186, 230, 253, 0.28)',
+                    stroke: '#38bdf8',
+                    'stroke-width': 1.2,
+                    'stroke-dasharray': ceilingStyle === 'coffered' ? '6 4' : '4 3',
+                  }));
+                }
+                if (cCenter) {
+                  cg.append(svgEl('text', {
+                    x: cCenter.x,
+                    y: cCenter.y,
+                    'text-anchor': 'middle',
+                    'font-size': 9.5,
+                    'font-weight': 800,
+                    fill: '#e0f2fe',
+                  }, [`CLG ${ceilingHFt}' · ${ceilingStyle}`]));
+                }
+                parent.append(cg);
+              },
+            });
+          }
+        }
       }
 
       if (kind === 'wall') {
@@ -444,10 +585,10 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
         });
       }
 
-      if (kind === 'fixture') {
+      if (kind === 'fixture' || kind === 'electrical' || kind === 'plumbing') {
         const text = `${item.type || ''} ${item.label || ''}`.toLowerCase();
-        const isDoor = text.includes('door');
-        const isWin = text.includes('window');
+        const isDoor = kind === 'fixture' && text.includes('door');
+        const isWin = kind === 'fixture' && text.includes('window');
         if (isDoor || isWin) {
           const subtype = isDoor ? 'door' : 'window';
           const dims = getOpeningDimensionsFt(item, subtype);
@@ -502,6 +643,65 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
                   stroke: strokeColor, 'stroke-width': 1.2,
                 }));
               }
+              parent.append(g);
+            },
+          });
+        } else if (Number.isFinite(item.x) && Number.isFinite(item.y)) {
+          const symKey = item.symbolKey || item.type || kind;
+          const defMount = defaultMountForSymbol(symKey, kind, text);
+          const mountSurface = ['floor', 'wall', 'ceiling'].includes(String(item.mountSurface || '').toLowerCase())
+            ? String(item.mountSurface).toLowerCase()
+            : defMount.mountSurface;
+          const elevFt = getItemElevationFt(item, state.items, defaultWallH);
+          const objHFt = Number.isFinite(Number(item.heightFt)) && Number(item.heightFt) > 0 ? Number(item.heightFt) : defMount.heightFt;
+          const az0 = z0 + elevFt * UNITS_PER_FOOT;
+          const az1 = az0 + Math.max(2, objHFt * UNITS_PER_FOOT);
+          const wU = clamp(Number(item.width) || 18, 6, 140);
+          const dU = clamp(Number(item.height) || 18, 6, 140);
+          const faces = buildPrismFaces(b, item.x, item.y, wU, dU, az0, az1, item.angle || 0);
+          if (!faces.length) return;
+          const roomInfo = resolveContainingRoom(item, state.items);
+          const resolvedRoomId = item.roomId || roomInfo?.roomId || '';
+          const midProj = projectWith(b, item.x, item.y, (az0 + az1) / 2);
+          const depth = (midProj ? midProj.depth : faces[0].depth) - 2;
+          const palette = assetPaletteColor(symKey, kind, text, isSelected);
+          const ceilingZ = roomInfo ? z0 + getRoomCeilingHeightFt(roomInfo.room, defaultWallH) * UNITS_PER_FOOT : z0 + defaultWallH * UNITS_PER_FOOT;
+          const dropBot = mountSurface === 'ceiling' ? projectWith(b, item.x, item.y, az1) : null;
+          const dropTop = mountSurface === 'ceiling' ? projectWith(b, item.x, item.y, Math.max(az1 + 2, ceilingZ)) : null;
+
+          primitives.push({
+            depth,
+            draw(parent) {
+              const attrs = {
+                className: `floorplan-3d-asset floorplan-3d-mount-${mountSurface} floorplan-3d-item${isSelected ? ' floorplan-selected' : ''}${isLower ? ' floorplan-underlay' : ''}`,
+                'data-floorplan-3d-asset': String(item.id),
+                'data-symbol-key': String(symKey),
+                'data-mount-surface': mountSurface,
+                'data-elevation-ft': String(elevFt),
+                'data-room-id': String(resolvedRoomId),
+                'data-kg-node': String(item.kgNodeId || ''),
+                'data-floor': String(fl),
+                opacity,
+              };
+              if (isCurrent) attrs['data-floorplan-item'] = String(item.id);
+              else attrs.style = { pointerEvents: 'none' };
+              const g = svgEl('g', attrs);
+              if (dropBot && dropTop) {
+                g.append(svgEl('line', {
+                  x1: dropTop.x, y1: dropTop.y, x2: dropBot.x, y2: dropBot.y,
+                  stroke: '#f59e0b', 'stroke-width': 1.4, 'stroke-dasharray': '3 2',
+                }));
+              }
+              faces.forEach((f) => {
+                g.append(svgEl('polygon', {
+                  points: ptsAttr(f.pts),
+                  fill: shadeHex(palette.fill, f.shade),
+                  'fill-opacity': mountSurface === 'ceiling' ? '0.92' : '0.95',
+                  stroke: palette.stroke,
+                  'stroke-width': isSelected ? '1.8' : '1.1',
+                  'stroke-linejoin': 'round',
+                }));
+              });
               parent.append(g);
             },
           });
@@ -585,9 +785,47 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
       svg.append(previewGroup);
     }
 
+    // 3D ground-plane Compass Rose (North / East / South / West)
+    const northAngle = normalizeNorthAngle(state.northAngle || 0);
+    const nRad = (northAngle * Math.PI) / 180;
+    const cCenter = { x: 870, y: 550, z: activeElevZ + 1 };
+    const compassGroup = svgEl('g', {
+      className: 'floorplan-3d-compass',
+      'data-floorplan-3d-compass': 'true',
+      'data-north-angle': String(northAngle),
+      style: { pointerEvents: 'none' },
+    });
+    const compassOrigin = projectWith(b, cCenter.x, cCenter.y, cCenter.z);
+    if (compassOrigin) {
+      const arms = [
+        { label: 'N', dx: Math.sin(nRad), dy: -Math.cos(nRad), color: '#ef4444' },
+        { label: 'E', dx: Math.cos(nRad), dy: Math.sin(nRad), color: '#cbd5e1' },
+        { label: 'S', dx: -Math.sin(nRad), dy: Math.cos(nRad), color: '#94a3b8' },
+        { label: 'W', dx: -Math.cos(nRad), dy: -Math.sin(nRad), color: '#cbd5e1' },
+      ];
+      arms.forEach((arm) => {
+        const tip = projectWith(b, cCenter.x + arm.dx * 34, cCenter.y + arm.dy * 34, cCenter.z);
+        const lbl = projectWith(b, cCenter.x + arm.dx * 46, cCenter.y + arm.dy * 46, cCenter.z + 2);
+        if (tip) {
+          compassGroup.append(svgEl('line', {
+            x1: compassOrigin.x, y1: compassOrigin.y, x2: tip.x, y2: tip.y,
+            stroke: arm.color, 'stroke-width': arm.label === 'N' ? 2.4 : 1.3,
+          }));
+        }
+        if (lbl) {
+          compassGroup.append(svgEl('text', {
+            x: lbl.x, y: lbl.y + 3,
+            'text-anchor': 'middle', 'font-size': arm.label === 'N' ? 11 : 9, 'font-weight': 800,
+            fill: arm.color,
+          }, [arm.label]));
+        }
+      });
+    }
+    svg.append(compassGroup);
+
     // Active floor/elevation badge in top-left of 3D canvas
-    const badgeText = `Floor ${activeFloor} · Elev ${activeElevFt} ft · Wall H ${defaultWallH} ft`;
-    const badgeW = Math.max(210, badgeText.length * 6.8 + 20);
+    const badgeText = `Floor ${activeFloor} · Elev ${activeElevFt} ft · Wall H ${defaultWallH} ft · N ${northAngle}°`;
+    const badgeW = Math.max(255, badgeText.length * 6.8 + 20);
     svg.append(svgEl('rect', { x: 14, y: 14, width: badgeW, height: 26, rx: 8, fill: 'rgba(15, 23, 42, 0.78)', stroke: 'rgba(148, 163, 184, 0.35)', 'stroke-width': 1 }));
     svg.append(svgEl('text', { x: 24, y: 31, 'font-size': 11, 'font-weight': 700, fill: '#e2e8f0' }, [badgeText]));
   }

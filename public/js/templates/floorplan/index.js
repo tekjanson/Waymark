@@ -38,6 +38,26 @@ import {
   getOpeningDimensionsFt,
   createFloorplan3dController,
 } from './view3d.js';
+import {
+  CEILING_STYLES,
+  MOUNT_SURFACES,
+  DEFAULT_ROOM_SUGGESTIONS,
+  slugifyId,
+  normalizeNorthAngle,
+  canvasEdgeCardinals,
+  wallFacingDirection,
+  openingFacingDirection,
+  roomCardinalFacings,
+  getRoomCeilingHeightFt,
+  getRoomCeilingStyle,
+  defaultMountForSymbol,
+  resolveContainingRoom,
+  getItemElevationFt,
+  matchKgNodeForItem,
+  buildBimSeedGraph,
+  fetchClusterBimContext,
+  syncFloorplanToCluster,
+} from './bim-link.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FLOORPLAN_STATE_TAB = 'Waymark Floor Plan';
 const FLOORPLAN_STATE_HEADER = 'Waymark Floor Plan State v1';
@@ -262,6 +282,22 @@ const SYMBOL_CATALOG = [
       { key: 'washer-box', label: 'Washer Box', icon: '🧺', width: 18, height: 14 },
       { key: 'water-meter', label: 'Water Meter', icon: '⏱️', width: 16, height: 16 },
       { key: 'gas-valve', label: 'Gas Valve', icon: '🔥', width: 12, height: 12 },
+    ],
+  },
+  {
+    category: 'Tech & Smart', layer: 'electrical', items: [
+      { key: 'computer', label: 'Computer', icon: '🖥️', width: 28, height: 22 },
+      { key: 'monitor', label: 'Monitor', icon: '🖥️', width: 26, height: 10 },
+      { key: 'laptop', label: 'Laptop', icon: '💻', width: 18, height: 14 },
+      { key: 'cluster-node', label: 'Cluster Node', icon: '🖧', width: 20, height: 14 },
+      { key: 'router', label: 'Router / AP', icon: '📡', width: 16, height: 12 },
+      { key: 'smart-speaker', label: 'Smart Speaker', icon: '🔊', width: 14, height: 14 },
+      { key: 'camera', label: 'Camera', icon: '📷', width: 16, height: 14 },
+      { key: 'smart-plug', label: 'Smart Plug', icon: '🔌', width: 14, height: 14 },
+      { key: 'motion-sensor', label: 'Motion Sensor', icon: '📡', width: 14, height: 14 },
+      { key: 'floor-lamp', label: 'Floor Lamp', icon: '🛋️', width: 18, height: 18 },
+      { key: 'table-lamp', label: 'Table Lamp', icon: '💡', width: 14, height: 14 },
+      { key: 'strip-light', label: 'LED Strip', icon: '✨', width: 32, height: 8 },
     ],
   },
 ];
@@ -499,6 +535,8 @@ const definition = {
     let draftFloorElevations = null;
     let draftDefaultWallHeight = null;
     let draftShowRoomSqft = true;
+    let draftNorthAngle = 0;
+    let draftShowCeilings = false;
     let savedSheetState = null;
     const stateTab = readSheetTab(template?._tabs, FLOORPLAN_STATE_TAB);
     if (stateTab && Array.isArray(stateTab.values)) {
@@ -525,6 +563,8 @@ const definition = {
       draftFloorElevations = savedSheetState.floorElevations && typeof savedSheetState.floorElevations === 'object' ? savedSheetState.floorElevations : null;
       draftDefaultWallHeight = Number.isFinite(Number(savedSheetState.defaultWallHeight)) ? Number(savedSheetState.defaultWallHeight) : null;
       if (typeof savedSheetState.showRoomSqft === 'boolean') draftShowRoomSqft = savedSheetState.showRoomSqft;
+      if (Number.isFinite(Number(savedSheetState.northAngle))) draftNorthAngle = normalizeNorthAngle(savedSheetState.northAngle);
+      if (typeof savedSheetState.showCeilings === 'boolean') draftShowCeilings = savedSheetState.showCeilings;
       loadedSheetState = true;
       // Recover a newer local edit if the browser closed while its sheet write was pending.
       const localUpdatedAt = Date.parse(localDraft?.updatedAt || '');
@@ -536,6 +576,8 @@ const definition = {
         draftFloorElevations = localDraft.floorElevations && typeof localDraft.floorElevations === 'object' ? localDraft.floorElevations : draftFloorElevations;
         draftDefaultWallHeight = Number.isFinite(Number(localDraft.defaultWallHeight)) ? Number(localDraft.defaultWallHeight) : draftDefaultWallHeight;
         if (typeof localDraft.showRoomSqft === 'boolean') draftShowRoomSqft = localDraft.showRoomSqft;
+        if (Number.isFinite(Number(localDraft.northAngle))) draftNorthAngle = normalizeNorthAngle(localDraft.northAngle);
+        if (typeof localDraft.showCeilings === 'boolean') draftShowCeilings = localDraft.showCeilings;
         loadedSheetState = false;
         needsSheetMigration = true;
         requiresDrivePicker = Boolean(localDraft.requiresDrivePicker);
@@ -547,6 +589,8 @@ const definition = {
       draftFloorElevations = localDraft.floorElevations && typeof localDraft.floorElevations === 'object' ? localDraft.floorElevations : null;
       draftDefaultWallHeight = Number.isFinite(Number(localDraft.defaultWallHeight)) ? Number(localDraft.defaultWallHeight) : null;
       if (typeof localDraft.showRoomSqft === 'boolean') draftShowRoomSqft = localDraft.showRoomSqft;
+      if (Number.isFinite(Number(localDraft.northAngle))) draftNorthAngle = normalizeNorthAngle(localDraft.northAngle);
+      if (typeof localDraft.showCeilings === 'boolean') draftShowCeilings = localDraft.showCeilings;
       needsSheetMigration = true;
       requiresDrivePicker = Boolean(localDraft.requiresDrivePicker);
       debugLog('draft-load', { sheetId, count: items.length });
@@ -618,7 +662,7 @@ const definition = {
           el('button', { className: 'floorplan-view-btn active', type: 'button', dataset: { view: 'blueprint' }, on: { click: () => setViewMode('blueprint') } }, ['2D Blueprint']),
           el('button', { className: 'floorplan-view-btn floorplan-3d-view-btn', type: 'button', dataset: { view: '3d' }, title: 'Interactive 3D view & 3D wall drawing', on: { click: () => setViewMode('3d') } }, ['3D View']),
           el('button', { className: 'floorplan-view-btn', type: 'button', dataset: { view: 'interior' }, on: { click: () => setViewMode('interior') } }, ['3D Interior']),
-          el('button', { className: 'floorplan-view-btn floorplan-ai-render-btn', type: 'button', dataset: { view: 'render' }, title: 'Pick a viewpoint and render a 3D view of the space', on: { click: () => { setViewMode('render'); openFloorplanAiRenderModal({ items: state.items, currentFloor: state.currentFloor, floorElevations: state.floorElevations, defaultWallHeight: state.defaultWallHeight }); } } }, ['Render Space']),
+          el('button', { className: 'floorplan-view-btn floorplan-ai-render-btn', type: 'button', dataset: { view: 'render' }, title: 'Pick a viewpoint and render a 3D view of the space', on: { click: () => { setViewMode('render'); openFloorplanAiRenderModal({ items: state.items, currentFloor: state.currentFloor, floorElevations: state.floorElevations, defaultWallHeight: state.defaultWallHeight, northAngle: state.northAngle }); } } }, ['Render Space']),
         ]),
         el('div', { className: 'floorplan-topbar-right' }, [
           el('button', { className: 'floorplan-secondary-btn floorplan-auto-wall-btn', type: 'button', title: 'Generate walls around every room', on: { click: () => autoGenerateWallsFromRooms() } }, ['Auto Walls']),
@@ -633,6 +677,7 @@ const definition = {
               el('button', { className: 'floorplan-export-pdf', type: 'button', on: { click: () => exportPdfReport() } }, ['Project PDF report']),
               el('button', { className: 'floorplan-export-3d-jpeg', type: 'button', on: { pointerdown: () => export3dJpeg(), click: () => export3dJpeg() } }, ['3D Render JPEG']),
               el('button', { className: 'floorplan-export-3d-pdf', type: 'button', on: { pointerdown: () => export3dPdf(), click: () => export3dPdf() } }, ['3D Render PDF']),
+              el('button', { className: 'floorplan-export-bim-json', type: 'button', on: { click: () => exportBimSeedJson() } }, ['Export BIM + KG Seed (JSON)']),
             ]),
           ]),
           el('button', { className: 'floorplan-mobile-overflow-btn', type: 'button', title: 'More actions', on: { click: () => toggleMobileOverflow() } }, ['⋯']),
@@ -709,6 +754,7 @@ const definition = {
               el('button', { className: 'floorplan-prop-btn floorplan-prop-flip-v', type: 'button', title: 'Flip vertical (Shift+F)', on: { click: () => flipSelection('v') } }, ['⤊']),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-door floorplan-prop-hinge hidden', type: 'button', title: 'Flip door hinge side', on: { click: () => toggleDoorSwing('side') } }, ['Hinge']),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-door floorplan-prop-swing hidden', type: 'button', title: 'Flip door swing direction', on: { click: () => toggleDoorSwing('dir') } }, ['Swing']),
+              el('button', { className: 'floorplan-prop-btn floorplan-prop-label-btn hidden', type: 'button', title: 'Edit label for selected room or asset', on: { click: () => focusInspectorField('label') } }, ['🏷 Label']),
               el('span', { className: 'floorplan-prop-divider' }, []),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-duplicate', type: 'button', title: 'Duplicate (Ctrl+D)', on: { click: () => duplicateSelection() } }, ['⧉']),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-delete', type: 'button', title: 'Delete (Del)', on: { click: () => deleteSelection() } }, ['🗑']),
@@ -742,7 +788,42 @@ const definition = {
               el('button', { className: 'floorplan-3d-hud-btn', type: 'button', title: 'Tilt down', on: { click: () => controller3d.orbitBy(0, -0.12) } }, ['▼']),
               el('button', { className: 'floorplan-3d-hud-btn', type: 'button', title: 'Reset 3D camera', on: { click: () => controller3d.resetCamera(contentBounds(), floorElevation() * UNITS_PER_FOOT) } }, ['Reset 3D']),
               el('button', { className: 'floorplan-3d-hud-btn floorplan-3d-sqft-toggle active', type: 'button', 'aria-pressed': 'true', title: 'Toggle room square footage display', on: { click: () => toggleRoomSqft() } }, ['Sq Ft: On']),
+              el('button', { className: 'floorplan-3d-hud-btn floorplan-3d-ceiling-toggle', type: 'button', 'aria-pressed': 'false', title: 'Toggle room ceilings in 2D/3D', on: { click: () => toggleCeilings() } }, ['Ceiling: Off']),
               el('span', { className: 'floorplan-3d-readout' }, ['']),
+            ]),
+            el('div', { className: 'floorplan-compass-widget', 'data-north-angle': '0', role: 'group', 'aria-label': 'Compass orientation' }, [
+              svgEl('svg', { className: 'floorplan-compass-svg', viewBox: '0 0 40 40', width: 32, height: 32, 'aria-hidden': 'true' }, [
+                svgEl('circle', { cx: 20, cy: 20, r: 17, fill: '#f8fafc', stroke: '#64748b', 'stroke-width': 1.4 }),
+                svgEl('g', { className: 'floorplan-compass-needle', transform: 'rotate(0 20 20)' }, [
+                  svgEl('polygon', { points: '20,4 24,20 20,17 16,20', fill: '#ef4444' }),
+                  svgEl('polygon', { points: '20,36 23,20 20,23 17,20', fill: '#94a3b8' }),
+                  svgEl('text', { x: 20, y: 12, 'text-anchor': 'middle', 'font-size': 7, 'font-weight': 900, fill: '#ffffff' }, ['N']),
+                ]),
+              ]),
+              el('div', { className: 'floorplan-compass-btns' }, [
+                ...([['N', 0], ['E', 90], ['S', 180], ['W', 270]].map(([abbr, deg]) => el('button', {
+                  className: `floorplan-compass-btn${deg === 0 ? ' active' : ''}`,
+                  type: 'button',
+                  dataset: { northDeg: String(deg) },
+                  title: `Orient ${abbr} as top (${deg}°)`,
+                  on: { click: () => setNorthAngle(deg) },
+                }, [abbr]))),
+                el('input', {
+                  className: 'floorplan-north-input',
+                  type: 'number',
+                  min: '0',
+                  max: '359',
+                  step: '15',
+                  value: '0',
+                  dataset: { field: 'northAngle' },
+                  title: 'North orientation angle in degrees (0=Top, 90=Right, 180=Bottom, 270=Left)',
+                  'aria-label': 'North angle degrees',
+                  on: {
+                    change: (e) => setNorthAngle(e.target.value),
+                    keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
+                  },
+                }),
+              ]),
             ]),
             /* ---------- Floating zoom toolbar (row 18) ---------- */
             el('div', { className: 'floorplan-zoom-toolbar', role: 'toolbar', 'aria-label': 'Zoom controls' }, [
@@ -755,6 +836,7 @@ const definition = {
               el('button', { className: 'floorplan-snap-pill', type: 'button', on: { click: () => cycleSnapUnit() } }, ['Snap: 1 ft']),
               el('button', { className: 'floorplan-grid-pill', type: 'button', on: { click: () => cycleGridUnit() } }, ['Grid: 4 ft']),
               el('button', { className: 'floorplan-sqft-toggle active', type: 'button', 'aria-pressed': 'true', title: 'Toggle room square footage display', on: { click: () => toggleRoomSqft() } }, ['Sq Ft: On']),
+              el('button', { className: 'floorplan-ceiling-toggle', type: 'button', 'aria-pressed': 'false', title: 'Toggle room ceiling heights and ceiling plan view', on: { click: () => toggleCeilings() } }, ['Ceiling: Off']),
               el('button', { className: 'floorplan-clear-guard-btn', type: 'button', on: { click: () => toggleClearConfirm() } }, ['Clear']),
               el('div', { className: 'floorplan-clear-popover hidden' }, [
                 el('span', {}, ['Clear all floor plan objects?']),
@@ -764,6 +846,7 @@ const definition = {
             el('div', { className: 'floorplan-mobile-dock' }, [
               el('button', { className: 'floorplan-dock-btn', type: 'button', on: { click: () => setPanelTab('symbols', true) } }, ['Symbols']),
               el('button', { className: 'floorplan-dock-btn', type: 'button', on: { click: () => setPanelTab('layers', true) } }, ['Layers']),
+              el('button', { className: 'floorplan-dock-btn', type: 'button', on: { click: () => setPanelTab('bim', true) } }, ['BIM / KG']),
             ]),
             /* ---------- Line/shape style toolbar (row 24) — shown when the line or circle tool is active ---------- */
             el('div', { className: 'floorplan-line-toolbar hidden', role: 'toolbar', 'aria-label': 'Line style' }, [
@@ -783,6 +866,7 @@ const definition = {
           el('div', { className: 'floorplan-panel-tabs' }, [
             el('button', { className: 'floorplan-panel-tab active', type: 'button', dataset: { tab: 'symbols' }, on: { click: () => setPanelTab('symbols') } }, ['Symbols']),
             el('button', { className: 'floorplan-panel-tab', type: 'button', dataset: { tab: 'layers' }, on: { click: () => setPanelTab('layers') } }, ['Layers']),
+            el('button', { className: 'floorplan-panel-tab', type: 'button', dataset: { tab: 'bim' }, on: { click: () => setPanelTab('bim') } }, ['BIM / KG']),
           ]),
           el('div', { className: 'floorplan-panel-section floorplan-symbol-panel', dataset: { panel: 'symbols' } }, [
             el('input', { className: 'floorplan-symbol-search', type: 'search', placeholder: 'Search symbols...', on: { input: (e) => filterSymbols(e.target.value) } }),
@@ -826,6 +910,7 @@ const definition = {
               el('div', { className: 'floorplan-bom-table hidden' }, []),
             ]),
           ]),
+          el('div', { className: 'floorplan-panel-section floorplan-bim-panel hidden', dataset: { panel: 'bim' } }, []),
           el('div', { className: 'floorplan-panel-section floorplan-interior-panel hidden' }, [
             el('div', { className: 'floorplan-panel-heading' }, ['3D Interior Box']),
             el('span', { className: 'floorplan-interior-subtitle' }, ['Select a room, then tap a wall/floor face to place symbols inside.']),
@@ -836,6 +921,8 @@ const definition = {
               'aria-label': 'Interior box room view',
             }, []),
           ]),
+          el('datalist', { id: 'floorplan-room-suggestions' }, DEFAULT_ROOM_SUGGESTIONS.map(n => el('option', { value: n }, []))),
+          el('datalist', { id: 'floorplan-kg-suggestions' }, []),
         ]),
       ]),
     ]);
@@ -921,7 +1008,59 @@ const definition = {
       overlays: { clearance: false, lighting: false },
       viewMode: 'blueprint',
       showRoomSqft: draftShowRoomSqft !== false,
+      northAngle: normalizeNorthAngle(draftNorthAngle),
+      showCeilings: Boolean(draftShowCeilings),
+      kgContext: { connected: false, nodes: [], rooms: [], bim: null },
     };
+
+    function syncCeilingToggleUi() {
+      const on = Boolean(state.showCeilings);
+      board.querySelectorAll('.floorplan-ceiling-toggle, .floorplan-3d-ceiling-toggle').forEach((btn) => {
+        btn.textContent = on ? 'Ceiling: On' : 'Ceiling: Off';
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+
+    function toggleCeilings() {
+      pushUndoCheckpoint();
+      state.showCeilings = !state.showCeilings;
+      syncCeilingToggleUi();
+      renderScene();
+      queuePersistDraft();
+      setFeedback(`Room ceilings ${state.showCeilings ? 'shown' : 'hidden'}`);
+    }
+
+    function syncCompassUi() {
+      const deg = normalizeNorthAngle(state.northAngle);
+      const widget = board.querySelector('.floorplan-compass-widget');
+      if (widget) widget.setAttribute('data-north-angle', String(deg));
+      const needle = board.querySelector('.floorplan-compass-needle');
+      if (needle) needle.setAttribute('transform', `rotate(${deg} 20 20)`);
+      board.querySelectorAll('.floorplan-compass-btn[data-north-deg]').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.northDeg) === deg);
+      });
+      const northInput = board.querySelector('.floorplan-north-input');
+      if (northInput && document.activeElement !== northInput) {
+        northInput.value = String(deg);
+      }
+      update3dHudReadout();
+    }
+
+    function setNorthAngle(deg) {
+      const next = normalizeNorthAngle(deg);
+      if (next === normalizeNorthAngle(state.northAngle)) {
+        syncCompassUi();
+        return;
+      }
+      pushUndoCheckpoint();
+      state.northAngle = next;
+      syncCompassUi();
+      renderScene();
+      renderBimPanel();
+      queuePersistDraft();
+      setFeedback(`Compass North set to ${next}°`);
+    }
 
     function syncSqftToggleUi() {
       const on = state.showRoomSqft !== false;
@@ -1046,6 +1185,8 @@ const definition = {
         floorElevations: state.floorElevations,
         defaultWallHeight: state.defaultWallHeight,
         showRoomSqft: state.showRoomSqft !== false,
+        northAngle: normalizeNorthAngle(state.northAngle),
+        showCeilings: Boolean(state.showCeilings),
       };
     }
 
@@ -1182,6 +1323,8 @@ const definition = {
         currentFloor: state.currentFloor,
         alignBelow: state.alignBelow,
         showRoomSqft: state.showRoomSqft !== false,
+        northAngle: normalizeNorthAngle(state.northAngle),
+        showCeilings: Boolean(state.showCeilings),
         floorElevations: { ...state.floorElevations },
         defaultWallHeight: state.defaultWallHeight,
         selectedId: state.selectedId,
@@ -1195,6 +1338,8 @@ const definition = {
       state.currentFloor = Math.max(1, Number(snapshot.currentFloor) || 1);
       state.alignBelow = !!snapshot.alignBelow;
       if (typeof snapshot.showRoomSqft === 'boolean') state.showRoomSqft = snapshot.showRoomSqft;
+      if (Number.isFinite(Number(snapshot.northAngle))) state.northAngle = normalizeNorthAngle(snapshot.northAngle);
+      if (typeof snapshot.showCeilings === 'boolean') state.showCeilings = snapshot.showCeilings;
       if (snapshot.floorElevations) state.floorElevations = { ...snapshot.floorElevations };
       if (Number.isFinite(Number(snapshot.defaultWallHeight))) state.defaultWallHeight = Number(snapshot.defaultWallHeight);
       if (wallHeightInput) wallHeightInput.value = String(state.defaultWallHeight);
@@ -1204,6 +1349,8 @@ const definition = {
         : (state.selectedIds.size === 1 ? [...state.selectedIds][0] : null);
       refreshFloorUi();
       syncSqftToggleUi();
+      syncCeilingToggleUi();
+      syncCompassUi();
       renderScene();
       queuePersistDraft();
       updateUndoUi();
@@ -1644,7 +1791,8 @@ const definition = {
         const preset = state.symbolPreset || HOUSEHOLD_SYMBOLS[0];
         const presetLayer = preset.layer || 'fixture';
         const kind = presetLayer === 'electrical' ? 'electrical' : presetLayer === 'plumbing' ? 'plumbing' : 'fixture';
-        return {
+        const defMount = defaultMountForSymbol(preset.key, kind, preset.label);
+        const created = {
           id: `floorplan-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
           kind,
           type: preset.label,
@@ -1659,7 +1807,14 @@ const definition = {
           angle: 0,
           flipH: false,
           flipV: false,
+          mountSurface: defMount.mountSurface,
+          heightFt: defMount.heightFt,
+          bimCategory: defMount.bimCategory,
         };
+        const roomInfo = resolveContainingRoom(created, state.items);
+        if (roomInfo) created.roomId = roomInfo.roomId;
+        created.elevationFt = getItemElevationFt(created, state.items, state.defaultWallHeight);
+        return created;
       }
       if (tool === 'stairs') {
         return {
@@ -1786,7 +1941,8 @@ const definition = {
     function update3dHudReadout() {
       const readout = board.querySelector('.floorplan-3d-readout');
       if (readout) {
-        readout.textContent = `Floor ${state.currentFloor} · Elev ${floorElevation()} ft · Wall H ${state.defaultWallHeight} ft`;
+        const north = normalizeNorthAngle(state.northAngle);
+        readout.textContent = `Floor ${state.currentFloor} · Elev ${floorElevation()} ft · Wall H ${state.defaultWallHeight} ft · N ${north}°`;
       }
     }
 
@@ -1855,9 +2011,227 @@ const definition = {
       board.classList.toggle('floorplan-mobile-overflow-open');
     }
 
+    function populateKgDatalists() {
+      const roomList = board.querySelector('#floorplan-room-suggestions');
+      const kgList = board.querySelector('#floorplan-kg-suggestions');
+      const kgNodes = state.kgContext?.nodes || [];
+      if (roomList) {
+        const seen = new Set();
+        const names = [];
+        DEFAULT_ROOM_SUGGESTIONS.forEach((n) => { seen.add(n.toLowerCase()); names.push(n); });
+        kgNodes.filter(n => n && n.type === 'room').forEach((n) => {
+          const lbl = String(n.label || '').trim();
+          if (lbl && !seen.has(lbl.toLowerCase())) {
+            seen.add(lbl.toLowerCase());
+            names.push(lbl);
+          }
+        });
+        roomList.innerHTML = '';
+        names.forEach(name => roomList.append(el('option', { value: name }, [])));
+      }
+      if (kgList) {
+        kgList.innerHTML = '';
+        kgNodes
+          .filter(n => n && ['room', 'device', 'host', 'media_target', 'device_group'].includes(n.type))
+          .forEach((n) => {
+            kgList.append(el('option', { value: n.id, label: `${n.label} (${n.type})` }, []));
+          });
+      }
+    }
+
+    function renderBimPanel() {
+      const host = board.querySelector('.floorplan-bim-panel');
+      if (!host) return;
+      host.innerHTML = '';
+      const north = normalizeNorthAngle(state.northAngle);
+      const edges = canvasEdgeCardinals(north);
+      const seed = buildBimSeedGraph(state, {
+        sheetId,
+        sheetTitle: document.querySelector('#checklist-title')?.textContent?.trim() || 'House Plan',
+        kgNodes: state.kgContext?.nodes || [],
+      });
+      const floorRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === state.currentFloor);
+      const kgConnected = Boolean(state.kgContext?.connected);
+
+      host.append(
+        el('div', { className: 'floorplan-bim-card' }, [
+          el('div', { className: 'floorplan-bim-card-title' }, [
+            el('span', {}, ['Orientation (North Axis)']),
+            el('span', {}, [`N ${north}°`]),
+          ]),
+          el('div', { className: 'floorplan-bim-sub' }, [`Top=${edges.top} · Right=${edges.right} · Bottom=${edges.bottom} · Left=${edges.left}`]),
+          el('div', { className: 'floorplan-compass-btns' }, [
+            ...([['N', 0], ['E', 90], ['S', 180], ['W', 270]].map(([abbr, deg]) => el('button', {
+              className: `floorplan-compass-btn${deg === north ? ' active' : ''}`,
+              type: 'button',
+              on: { click: () => setNorthAngle(deg) },
+            }, [abbr]))),
+          ]),
+        ]),
+        el('div', { className: 'floorplan-bim-card' }, [
+          el('div', { className: 'floorplan-bim-card-title' }, [
+            el('span', {}, [`Rooms & Ceilings (Floor ${state.currentFloor})`]),
+            el('span', {}, [`${floorRooms.length}`]),
+          ]),
+          ...(floorRooms.length
+            ? floorRooms.map((rm) => {
+              const ch = getRoomCeilingHeightFt(rm, state.defaultWallHeight);
+              const cStyle = getRoomCeilingStyle(rm);
+              const facings = roomCardinalFacings(rm, floorRooms, north);
+              const wFt = round2(Math.max(60, rm.width || 120) / UNITS_PER_FOOT);
+              const hFt = round2(Math.max(40, rm.height || 80) / UNITS_PER_FOOT);
+              const sqft = Math.round(wFt * hFt);
+              let labelUndo = false;
+              const nameInput = el('input', {
+                className: 'floorplan-bim-room-name',
+                type: 'text',
+                value: rm.label || '',
+                placeholder: 'Label room...',
+                list: 'floorplan-room-suggestions',
+                dataset: { roomId: String(rm.id) },
+                on: {
+                  focus: () => { labelUndo = false; },
+                  input: (e) => {
+                    if (!labelUndo) { pushUndoCheckpoint(); labelUndo = true; }
+                    rm.label = e.target.value;
+                    renderScene();
+                    queuePersistDraft();
+                  },
+                  change: (e) => {
+                    rm.label = e.target.value;
+                    recordObjectMetadata(rm, 'label', rm.label);
+                    queuePersistDraft();
+                    renderBimPanel();
+                  },
+                },
+              });
+              const ceilInput = el('input', {
+                className: 'floorplan-bim-room-ceil',
+                type: 'number',
+                min: '4',
+                max: '40',
+                step: '0.5',
+                value: String(ch),
+                title: 'Ceiling height (ft)',
+                on: {
+                  change: (e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isFinite(v)) return;
+                    pushUndoCheckpoint();
+                    rm.ceilingHeight = clamp(round2(v), 4, 40);
+                    renderScene();
+                    queuePersistDraft();
+                  },
+                },
+              });
+              return el('div', { className: 'floorplan-bim-room-row', dataset: { bimRoomId: String(rm.id) } }, [
+                nameInput,
+                ceilInput,
+                el('div', { className: 'floorplan-bim-room-meta' }, [
+                  el('span', {}, [`${sqft} sq ft`]),
+                  el('span', {}, [`Style: ${cStyle}`]),
+                  el('span', {}, [`Faces: ${facings.join(', ') || 'Interior'}`]),
+                  ...(rm.kgNodeId ? [el('span', { className: 'floorplan-bim-kg-pill' }, [rm.kgNodeId])] : []),
+                ]),
+              ]);
+            })
+            : [el('div', { className: 'floorplan-bim-sub' }, ['Draw a room to configure labels, ceilings, and KG room mapping.'])]),
+        ]),
+        el('div', { className: 'floorplan-bim-card' }, [
+          el('div', { className: 'floorplan-bim-card-title' }, [
+            el('span', {}, ['BIM & Knowledge Graph']),
+            el('span', { className: 'floorplan-bim-kg-status' }, [kgConnected ? `Live (${state.kgContext.nodes.length} nodes)` : 'Offline/Local']),
+          ]),
+          el('div', { className: 'floorplan-bim-sub' }, [
+            `Rooms: ${seed.diagnostics.labeledRoomCount}/${seed.diagnostics.roomCount} labeled · Ceiling fixtures: ${seed.diagnostics.ceilingFixtureCount} · Linked: ${seed.diagnostics.linkedKgCount}`,
+          ]),
+          el('div', { className: 'floorplan-bim-actions' }, [
+            el('button', { className: 'floorplan-bim-autolink-btn', type: 'button', on: { click: () => autoLinkKnowledgeGraph(false) } }, ['Auto-Link KG']),
+            el('button', { className: 'floorplan-bim-sync-btn', type: 'button', on: { click: () => syncBimToCluster() } }, ['Sync to BIM & KG']),
+            el('button', { className: 'floorplan-bim-export-btn', type: 'button', on: { click: () => exportBimSeedJson() } }, ['Export BIM + KG Seed (JSON)']),
+          ]),
+        ]),
+      );
+    }
+
+    function autoLinkKnowledgeGraph(silent = false) {
+      const kgNodes = state.kgContext?.nodes || [];
+      if (!silent) pushUndoCheckpoint();
+      let linkedRooms = 0;
+      let linkedAssets = 0;
+
+      // Pass 1: stabilize roomId + KG node links for rooms first
+      for (const it of state.items) {
+        if ((it.kind || classifyItem(it)) !== 'room') continue;
+        if (!it.roomId && (it.label || it.id)) {
+          it.roomId = slugifyId(it.label || it.id);
+        }
+        const hit = matchKgNodeForItem(it, kgNodes, it);
+        if (hit && hit.node && !it.kgNodeId) {
+          it.kgNodeId = hit.node.id;
+          linkedRooms++;
+        }
+      }
+
+      // Pass 2: resolve containing room and KG link for assets/openings/fixtures
+      for (const it of state.items) {
+        const k = it.kind || classifyItem(it);
+        if (k === 'room' || k === 'wall') continue;
+        const containing = resolveContainingRoom(it, state.items);
+        if (containing) {
+          it.roomId = containing.roomId || slugifyId(containing.label || containing.id);
+        }
+        const hit = matchKgNodeForItem(it, kgNodes, containing);
+        if (hit && hit.node && !it.kgNodeId) {
+          it.kgNodeId = hit.node.id;
+          linkedAssets++;
+        }
+      }
+
+      if (!silent) {
+        renderScene();
+        renderBimPanel();
+        queuePersistDraft();
+        setFeedback(`KG Auto-Linked ${linkedRooms} room(s) and ${linkedAssets} asset(s)`);
+      }
+      return { linkedRooms, linkedAssets };
+    }
+
+    async function syncBimToCluster() {
+      autoLinkKnowledgeGraph(true);
+      try {
+        setFeedback('Syncing BIM & Knowledge Graph to Pocket Cloud...');
+        const res = await syncFloorplanToCluster({
+          payload: buildStatePayload(),
+          sheetId,
+          sheetTitle: document.querySelector('#checklist-title')?.textContent?.trim() || 'House Plan',
+        });
+        board.dataset.lastBimSync = new Date().toISOString();
+        renderBimPanel();
+        setFeedback(res?.knowledgeGraph ? 'Synced BIM & Knowledge Graph to cluster' : 'Synced floorplan & BIM to Home Hub');
+        return res;
+      } catch (error) {
+        setFeedback(`BIM sync failed: ${error?.message || error}`);
+        return null;
+      }
+    }
+
+    function exportBimSeedJson() {
+      const seed = buildBimSeedGraph(state, {
+        sheetId,
+        sheetTitle: document.querySelector('#checklist-title')?.textContent?.trim() || 'House Plan',
+        kgNodes: state.kgContext?.nodes || [],
+      });
+      window.__WAYMARK_BIM_SEED__ = seed;
+      const jsonText = JSON.stringify(seed, null, 2);
+      const dataUrl = `data:application/json;charset=utf-8,${encodeURIComponent(jsonText)}`;
+      return rememberExport('bim-kg-seed-json', dataUrl);
+    }
+
     function setPanelTab(tab, openDrawer = false) {
       board.querySelectorAll('.floorplan-panel-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tab));
       board.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('hidden', panel.dataset.panel !== tab));
+      if (tab === 'bim') renderBimPanel();
       if (openDrawer) board.querySelector('.floorplan-panel')?.classList.add('floorplan-panel-open');
     }
 
@@ -3269,6 +3643,10 @@ const definition = {
       propToolbar.querySelectorAll('.floorplan-prop-door').forEach((btn) => {
         btn.classList.toggle('hidden', !hasDoor);
       });
+      const canLabel = editable.length === 1 && !['wall'].includes(editable[0].kind || classifyItem(editable[0])) && !['door', 'window'].includes(fixtureSubtype(editable[0]));
+      propToolbar.querySelectorAll('.floorplan-prop-label-btn').forEach((btn) => {
+        btn.classList.toggle('hidden', !canLabel);
+      });
       const hasRotatable = editable.some(isRotatable);
       propToolbar.querySelectorAll('.floorplan-prop-rotate-left, .floorplan-prop-rotate-right, .floorplan-prop-flip-h, .floorplan-prop-flip-v').forEach((btn) => {
         btn.disabled = !hasRotatable;
@@ -3518,6 +3896,7 @@ const definition = {
       const rows = [titleEl];
 
       if (kind === 'wall') {
+        const floorRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === getItemFloor(item));
         rows.push(feetField('Length', 'length', () => Math.hypot(getWallEndpoints(item).x2 - item.x, getWallEndpoints(item).y2 - item.y), (u) => {
           const snap = captureFloorSnapshot();
           const origEdge = getWallEndpoints(item);
@@ -3527,7 +3906,19 @@ const definition = {
         rows.push(feetField('Wall Height', 'wallHeight', () => getWallHeightFt(item, state.defaultWallHeight) * UNITS_PER_FOOT, (u) => {
           item.wallHeight = clamp(round2(u / UNITS_PER_FOOT), 1, 40);
         }, { min: 1, step: 0.5 }));
+        const wallFacingEl = el('span', { className: 'floorplan-insp-facing' }, [
+          wallFacingDirection(item, floorRooms, state.northAngle).label,
+        ]);
+        inspectorRefreshers.push(() => {
+          const fRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === getItemFloor(item));
+          wallFacingEl.textContent = wallFacingDirection(item, fRooms, state.northAngle).label;
+        });
+        rows.push(el('div', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Facing']),
+          wallFacingEl,
+        ]));
       } else if (sub === 'door' || sub === 'window') {
+        const floorRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === getItemFloor(item));
         rows.push(feetField('Width', 'width', () => getOpeningDimensionsFt(item, sub).widthFt * UNITS_PER_FOOT, (u) => {
           item.width = clamp(u, 10, 240);
         }));
@@ -3540,6 +3931,17 @@ const definition = {
         rows.push(feetField('Sill Height', 'sillHeight', () => getOpeningDimensionsFt(item, sub).sillFt * UNITS_PER_FOOT, (u) => {
           item.sillHeight = clamp(round2(u / UNITS_PER_FOOT), 0, 20);
         }, { min: 0, step: 0.25 }));
+        const openFacingEl = el('span', { className: 'floorplan-insp-facing' }, [
+          openingFacingDirection(item, floorRooms, state.northAngle).label,
+        ]);
+        inspectorRefreshers.push(() => {
+          const fRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === getItemFloor(item));
+          openFacingEl.textContent = openingFacingDirection(item, fRooms, state.northAngle).label;
+        });
+        rows.push(el('div', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Facing']),
+          openFacingEl,
+        ]));
       } else if (kind === 'circle') {
         rows.push(feetField('Radius', 'radius', () => item.radius || 20, (u) => { item.radius = clamp(u, 2, 2000); }, { min: 0.25 }));
         rows.push(feetField('Diameter', 'diameter', () => (item.radius || 20) * 2, (u) => { item.radius = clamp(u / 2, 2, 2000); }, { min: 0.5 }));
@@ -3550,6 +3952,7 @@ const definition = {
           type: 'text',
           value: item.label || '',
           placeholder: 'Room name (e.g. Kitchen)',
+          list: 'floorplan-room-suggestions',
           dataset: { field: 'label' },
           on: {
             focus: () => { labelUndoSaved = false; },
@@ -3616,9 +4019,200 @@ const definition = {
             },
           },
         }, [item.showSqft === false ? 'Sq Ft: Off (room)' : 'Sq Ft: On (room)']));
-      } else if (kind === 'fixture' || (item.symbolKey && (kind === 'electrical' || kind === 'plumbing'))) {
+        rows.push(feetField('Ceiling H', 'ceilingHeight', () => getRoomCeilingHeightFt(item, state.defaultWallHeight) * UNITS_PER_FOOT, (u) => {
+          item.ceilingHeight = clamp(round2(u / UNITS_PER_FOOT), 4, 40);
+        }, { min: 4, step: 0.5 }));
+        const ceilingStyleSel = el('select', {
+          className: 'floorplan-insp-select',
+          dataset: { field: 'ceilingStyle' },
+          on: {
+            change: (e) => {
+              pushUndoCheckpoint();
+              item.ceilingStyle = e.target.value;
+              renderScene();
+              queuePersistDraft();
+            },
+          },
+        }, CEILING_STYLES.map(cs => el('option', { value: cs }, [cs.charAt(0).toUpperCase() + cs.slice(1)])));
+        ceilingStyleSel.value = getRoomCeilingStyle(item);
+        rows.push(el('label', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Ceiling']),
+          ceilingStyleSel,
+        ]));
+        const roomFacingEl = el('span', { className: 'floorplan-insp-facing' }, ['']);
+        const refreshRoomFacing = () => {
+          const fRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === getItemFloor(item));
+          const dirs = roomCardinalFacings(item, fRooms, state.northAngle);
+          roomFacingEl.textContent = dirs.length ? dirs.join(', ') : 'Interior';
+        };
+        refreshRoomFacing();
+        inspectorRefreshers.push(refreshRoomFacing);
+        rows.push(el('div', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Facing']),
+          roomFacingEl,
+        ]));
+        const kgRoomInput = el('input', {
+          className: 'floorplan-insp-input',
+          type: 'text',
+          value: item.kgNodeId || '',
+          placeholder: 'room:kitchen',
+          list: 'floorplan-kg-suggestions',
+          dataset: { field: 'kgNodeId' },
+          on: {
+            change: (e) => {
+              pushUndoCheckpoint();
+              item.kgNodeId = e.target.value.trim();
+              if (item.kgNodeId.startsWith('room:')) item.roomId = item.kgNodeId.slice(5);
+              renderScene();
+              queuePersistDraft();
+            },
+          },
+        });
+        rows.push(el('label', { className: 'floorplan-insp-row floorplan-insp-kg-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['KG Room']),
+          kgRoomInput,
+          el('button', {
+            className: 'floorplan-insp-autolink-btn',
+            type: 'button',
+            title: 'Auto-match room in Knowledge Graph',
+            on: {
+              click: () => {
+                const hit = matchKgNodeForItem(item, state.kgContext?.nodes || []);
+                if (hit) {
+                  pushUndoCheckpoint();
+                  item.kgNodeId = hit.node.id;
+                  item.roomId = hit.node.attrs?.roomId || hit.node.id.replace(/^room:/, '');
+                  kgRoomInput.value = item.kgNodeId;
+                  renderScene();
+                  queuePersistDraft();
+                } else {
+                  showToast('No matching KG room found', 'info');
+                }
+              },
+            },
+          }, ['Link']),
+        ]));
+      } else if (kind === 'fixture' || kind === 'electrical' || kind === 'plumbing') {
+        let assetLabelUndo = false;
+        const assetLabelInput = el('input', {
+          className: 'floorplan-insp-input floorplan-insp-label-input',
+          type: 'text',
+          value: item.label || '',
+          placeholder: 'Asset name (e.g. Office Lamp, Pi Node)...',
+          dataset: { field: 'label' },
+          on: {
+            focus: () => { assetLabelUndo = false; },
+            input: (e) => {
+              if (!assetLabelUndo) { pushUndoCheckpoint(); assetLabelUndo = true; }
+              item.label = e.target.value;
+              titleEl.textContent = inspectorTitle(item, kind, sub);
+              renderScene();
+              queuePersistDraft();
+            },
+            change: (e) => {
+              item.label = e.target.value;
+              recordObjectMetadata(item, 'label', item.label);
+              queuePersistDraft();
+            },
+            keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
+          },
+        });
+        inspectorRefreshers.push(() => {
+          if (document.activeElement !== assetLabelInput) assetLabelInput.value = item.label || '';
+          titleEl.textContent = inspectorTitle(item, kind, sub);
+        });
+        rows.push(el('label', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Label']),
+          assetLabelInput,
+        ]));
         rows.push(feetField('Width', 'width', () => item.width || 18, (u) => { item.width = clamp(u, 6, 4000); }));
         rows.push(feetField('Height', 'height', () => item.height || 18, (u) => { item.height = clamp(u, 6, 4000); }));
+        const defMount = defaultMountForSymbol(item.symbolKey, kind, `${item.label || ''} ${item.type || ''}`);
+        const mountSel = el('select', {
+          className: 'floorplan-insp-select',
+          dataset: { field: 'mountSurface' },
+          on: {
+            change: (e) => {
+              pushUndoCheckpoint();
+              item.mountSurface = e.target.value;
+              if (e.target.value === 'ceiling') {
+                delete item.elevationFt;
+                item.elevationFt = getItemElevationFt(item, state.items, state.defaultWallHeight);
+              } else if (e.target.value === 'floor') {
+                item.elevationFt = 0;
+              } else if (e.target.value === 'wall' && (!Number.isFinite(Number(item.elevationFt)) || Number(item.elevationFt) === 0)) {
+                item.elevationFt = 4.0;
+              }
+              inspectorSig = null;
+              renderScene();
+              queuePersistDraft();
+            },
+          },
+        }, MOUNT_SURFACES.map(ms => el('option', { value: ms }, [ms.charAt(0).toUpperCase() + ms.slice(1)])));
+        mountSel.value = MOUNT_SURFACES.includes(String(item.mountSurface || '').toLowerCase())
+          ? String(item.mountSurface).toLowerCase()
+          : defMount.mountSurface;
+        rows.push(el('label', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Mount']),
+          mountSel,
+        ]));
+        rows.push(feetField('Elevation', 'elevationFt', () => getItemElevationFt(item, state.items, state.defaultWallHeight) * UNITS_PER_FOOT, (u) => {
+          item.elevationFt = clamp(round2(u / UNITS_PER_FOOT), 0, 40);
+        }, { min: 0, step: 0.25 }));
+        rows.push(feetField('3D Height', 'heightFt', () => (Number(item.heightFt) || defMount.heightFt || 1.5) * UNITS_PER_FOOT, (u) => {
+          item.heightFt = clamp(round2(u / UNITS_PER_FOOT), 0.1, 30);
+        }, { min: 0.1, step: 0.25 }));
+        const roomReadout = el('span', { className: 'floorplan-insp-room' }, ['Unassigned']);
+        const refreshRoomReadout = () => {
+          const ri = resolveContainingRoom(item, state.items);
+          roomReadout.textContent = ri ? ri.roomLabel : (item.roomId || 'Unassigned');
+        };
+        refreshRoomReadout();
+        inspectorRefreshers.push(refreshRoomReadout);
+        rows.push(el('div', { className: 'floorplan-insp-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['Room']),
+          roomReadout,
+        ]));
+        const kgAssetInput = el('input', {
+          className: 'floorplan-insp-input',
+          type: 'text',
+          value: item.kgNodeId || '',
+          placeholder: 'device:... or host:...',
+          list: 'floorplan-kg-suggestions',
+          dataset: { field: 'kgNodeId' },
+          on: {
+            change: (e) => {
+              pushUndoCheckpoint();
+              item.kgNodeId = e.target.value.trim();
+              renderScene();
+              queuePersistDraft();
+            },
+          },
+        });
+        rows.push(el('label', { className: 'floorplan-insp-row floorplan-insp-kg-row' }, [
+          el('span', { className: 'floorplan-insp-label' }, ['KG Node']),
+          kgAssetInput,
+          el('button', {
+            className: 'floorplan-insp-autolink-btn',
+            type: 'button',
+            title: 'Auto-match device/host/target in Knowledge Graph',
+            on: {
+              click: () => {
+                const ri = resolveContainingRoom(item, state.items);
+                const hit = matchKgNodeForItem(item, state.kgContext?.nodes || [], ri);
+                if (hit) {
+                  pushUndoCheckpoint();
+                  item.kgNodeId = hit.node.id;
+                  kgAssetInput.value = item.kgNodeId;
+                  renderScene();
+                  queuePersistDraft();
+                } else {
+                  showToast('No matching KG entity found yet — set label or link manually', 'info');
+                }
+              },
+            },
+          }, ['Link']),
+        ]));
         rows.push(plainNumberField('Rotation', 'rotation', () => Number(item.angle) || 0, (n) => { item.angle = ((n % 360) + 360) % 360; }, { min: -360, max: 360, unit: '°' }));
         rows.push(el('button', { className: `floorplan-aspect-lock${item.aspectLocked === false ? '' : ' active'}`, type: 'button', title: 'Toggle aspect-ratio lock', on: { click: () => { item.aspectLocked = item.aspectLocked !== false ? false : true; inspectorSig = null; renderScene(); queuePersistDraft(); } } }, [item.aspectLocked === false ? '🔓 Freeform stretch' : '🔗 Aspect locked']));
         rows.push(el('label', { className: 'floorplan-insp-row floorplan-ai-prompt-row' }, [
@@ -4112,9 +4706,17 @@ const definition = {
       const rotation = Number.isFinite(item.angle) ? Number(item.angle) : 0;
       const w = Math.max(8, item.width || 18);
       const h = Math.max(8, item.height || 18);
+      const defMount = defaultMountForSymbol(item.symbolKey, item.kind || '', `${item.label || ''} ${item.type || ''}`);
+      const mountSurface = MOUNT_SURFACES.includes(String(item.mountSurface || '').toLowerCase())
+        ? String(item.mountSurface).toLowerCase()
+        : defMount.mountSurface;
+      const isCeilingMount = !isUnderlay && state.showCeilings && mountSurface === 'ceiling';
       const attrs = {
-        className: `floorplan-item ${kindClass}${isSelected ? ' floorplan-selected' : ''}${isUnderlay ? ' floorplan-underlay' : ''}`,
+        className: `floorplan-item ${kindClass}${isSelected ? ' floorplan-selected' : ''}${isUnderlay ? ' floorplan-underlay' : ''}${isCeilingMount ? ' floorplan-ceiling-mounted' : ''}`,
         'data-floorplan-kind': item.kind || 'fixture',
+        'data-mount-surface': mountSurface,
+        'data-room-id': String(item.roomId || resolveContainingRoom(item, state.items)?.roomId || ''),
+        'data-kg-node': String(item.kgNodeId || ''),
         transform: `translate(${x} ${y}) rotate(${rotation})`,
         opacity: itemOpacity,
       };
@@ -4125,6 +4727,13 @@ const definition = {
         attrs['data-floorplan-item'] = String(item.id);
       }
       const group = svgEl('g', attrs);
+      if (isCeilingMount) {
+        group.append(svgEl('circle', {
+          cx: 0, cy: 0, r: Math.max(w, h) * 0.62,
+          fill: 'rgba(250, 204, 21, 0.16)', stroke: '#f59e0b', 'stroke-width': 1.3, 'stroke-dasharray': '3 2',
+          class: 'floorplan-ceiling-mount-ring',
+        }));
+      }
       if (!isUnderlay) {
         group.append(svgEl('rect', { x: -w / 2, y: -h / 2, width: w, height: h, fill: 'transparent', class: 'floorplan-hit' }));
       }
@@ -4249,6 +4858,54 @@ const definition = {
             opacity: itemOpacity,
           });
           layer.append(rect);
+          if (state.showCeilings && !isAlignedOverlay) {
+            const ceilH = getRoomCeilingHeightFt(item, state.defaultWallHeight);
+            const ceilStyle = getRoomCeilingStyle(item);
+            const ceilGroup = svgEl('g', {
+              className: 'floorplan-room-ceiling-overlay',
+              'data-ceiling-height': String(ceilH),
+              'data-ceiling-style': ceilStyle,
+              style: { pointerEvents: 'none' },
+            });
+            ceilGroup.append(svgEl('rect', {
+              x: item.x + 3,
+              y: item.y + 3,
+              width: Math.max(10, width - 6),
+              height: Math.max(10, height - 6),
+              rx: 8,
+              fill: 'rgba(14, 165, 233, 0.08)',
+              stroke: '#0284c7',
+              'stroke-width': 1.2,
+              'stroke-dasharray': ceilStyle === 'coffered' ? '6 4' : '4 4',
+            }));
+            if (ceilStyle === 'vaulted' || ceilStyle === 'cathedral') {
+              ceilGroup.append(svgEl('line', {
+                x1: width >= height ? item.x + 4 : item.x + width / 2,
+                y1: width >= height ? item.y + height / 2 : item.y + 4,
+                x2: width >= height ? item.x + width - 4 : item.x + width / 2,
+                y2: width >= height ? item.y + height / 2 : item.y + height - 4,
+                stroke: '#0284c7',
+                'stroke-width': 1.2,
+                'stroke-dasharray': '5 3',
+              }));
+            }
+            const badgeG = svgEl('g', { className: 'floorplan-room-ceiling-badge' });
+            const cText = `CLG ${ceilH}' · ${ceilStyle}`;
+            const bW = Math.max(76, cText.length * 5.6 + 10);
+            badgeG.append(svgEl('rect', {
+              x: item.x + 8,
+              y: item.y + 7,
+              width: bW,
+              height: 16,
+              rx: 6,
+              fill: 'rgba(224, 242, 254, 0.92)',
+              stroke: 'rgba(2, 132, 199, 0.45)',
+              'stroke-width': 1,
+            }));
+            badgeG.append(svgEl('text', { x: item.x + 8 + bW / 2, y: item.y + 18, 'text-anchor': 'middle' }, [cText]));
+            ceilGroup.append(badgeG);
+            layer.append(ceilGroup);
+          }
           const hasLabel = hasMeaningfulLabel(item.label);
           const showSqft = state.showRoomSqft !== false && item.showSqft !== false;
           if (hasLabel || showSqft) {
@@ -4468,14 +5125,31 @@ const definition = {
           const y = Number.isFinite(item.y) ? item.y : 40;
           const subtype = fixtureSubtype(item);
           const rotation = Number.isFinite(item.angle) ? Number(item.angle) : 0;
+          const defMount = defaultMountForSymbol(item.symbolKey, kind, `${item.label || ''} ${item.type || ''}`);
+          const mountSurface = (subtype === 'door' || subtype === 'window')
+            ? 'wall'
+            : (MOUNT_SURFACES.includes(String(item.mountSurface || '').toLowerCase()) ? String(item.mountSurface).toLowerCase() : defMount.mountSurface);
+          const isCeilingMount = !isAlignedOverlay && state.showCeilings && mountSurface === 'ceiling';
           const group = svgEl('g', {
-            className: `floorplan-fixture floorplan-item floorplan-${subtype}${isSelected ? ' floorplan-selected' : ''}${underlayClass}`,
+            className: `floorplan-fixture floorplan-item floorplan-${subtype}${isSelected ? ' floorplan-selected' : ''}${underlayClass}${isCeilingMount ? ' floorplan-ceiling-mounted' : ''}`,
             ...itemIdentityAttrs,
             'data-floorplan-kind': 'fixture',
             'data-floorplan-subtype': subtype,
+            'data-mount-surface': mountSurface,
+            'data-room-id': String(item.roomId || resolveContainingRoom(item, state.items)?.roomId || ''),
+            'data-kg-node': String(item.kgNodeId || ''),
             transform: `translate(${x} ${y}) rotate(${rotation})`,
             opacity: itemOpacity,
           });
+          if (isCeilingMount) {
+            const cw = Math.max(10, item.width || 18);
+            const ch = Math.max(10, item.height || 18);
+            group.append(svgEl('circle', {
+              cx: 0, cy: 0, r: Math.max(cw, ch) * 0.62,
+              fill: 'rgba(250, 204, 21, 0.16)', stroke: '#f59e0b', 'stroke-width': 1.3, 'stroke-dasharray': '3 2',
+              class: 'floorplan-ceiling-mount-ring',
+            }));
+          }
 
           if (subtype === 'door') {
             const dims = getOpeningDimensionsFt(item, 'door');
@@ -4889,6 +5563,9 @@ const definition = {
       renderInteriorView();
       updatePropToolbar();
       updateInspector();
+      const bimTabActive = !board.querySelector('.floorplan-bim-panel')?.classList.contains('hidden');
+      const focusedInsideBim = board.querySelector('.floorplan-bim-panel')?.contains(document.activeElement);
+      if (bimTabActive && !focusedInsideBim) renderBimPanel();
       if (state.viewMode === '3d') {
         controller3d.render();
         update3dHudReadout();
@@ -5847,7 +6524,22 @@ const definition = {
     applyControlLabels();
     refreshFloorUi();
     syncSqftToggleUi();
+    syncCeilingToggleUi();
+    syncCompassUi();
+    renderBimPanel();
     updateUndoUi();
+    fetchClusterBimContext().then((ctx) => {
+      if (!ctx || !ctx.connected) return;
+      state.kgContext = {
+        connected: true,
+        nodes: ctx.nodes || [],
+        rooms: ctx.rooms || [],
+        byId: new Map((ctx.nodes || []).map(n => [n.id, n])),
+        lastSyncedAt: new Date().toISOString(),
+      };
+      populateKgDatalists();
+      if (!board.querySelector('.floorplan-bim-panel')?.classList.contains('hidden')) renderBimPanel();
+    }).catch(() => {});
     setTool('wall');
     if (cloudSaveBlocked) setFeedback('Sheet access needed');
     else setFeedback('Ready');

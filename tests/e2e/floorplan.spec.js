@@ -1627,3 +1627,140 @@ test('grouped objects remain manipulable via group resize handles and direct mem
   await expect(page.locator('.floorplan-group-box')).toHaveCount(1);
   await expect(page.locator('.floorplan-insp-ungroup')).toBeVisible();
 });
+
+test('compass orientation controls update N/S/E/W facings in 2D and 3D', async ({ page }) => {
+  await openPlan(page);
+  const compass = page.locator('.floorplan-compass-widget');
+  await expect(compass).toBeVisible();
+  await expect(compass).toHaveAttribute('data-north-angle', '0');
+
+  await selectTool(page, 'select');
+  await page.locator('.floorplan-room').first().click({ position: { x: 14, y: 14 } });
+  const facingReadout = page.locator('.floorplan-insp-facing');
+  await expect(facingReadout).toBeVisible();
+  const initialFacing = await facingReadout.textContent();
+
+  await page.click('.floorplan-compass-btn[data-north-deg="90"]');
+  await expect(compass).toHaveAttribute('data-north-angle', '90');
+  const rotatedFacing = await facingReadout.textContent();
+  expect(rotatedFacing).not.toBe(initialFacing);
+
+  await page.click('.floorplan-3d-view-btn');
+  await expect(page.locator('[data-floorplan-3d-compass]')).toHaveAttribute('data-north-angle', '90');
+});
+
+test('rooms support editable labels and ceilings in 2D and 3D', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  await page.locator('.floorplan-room').first().click({ position: { x: 14, y: 14 } });
+
+  await page.click('.floorplan-prop-label-btn');
+  await page.locator('.floorplan-insp-input[data-field="label"]').fill('Conservatory');
+  await expect(page.locator('.floorplan-room-label-title', { hasText: 'Conservatory' })).toBeVisible();
+
+  const ceilHInput = page.locator('.floorplan-insp-input[data-field="ceilingHeight"]');
+  await ceilHInput.fill('11');
+  await ceilHInput.press('Enter');
+  await page.selectOption('.floorplan-inspector select[data-field="ceilingStyle"]', 'vaulted');
+
+  await page.click('.floorplan-ceiling-toggle');
+  await expect(page.locator('.floorplan-ceiling-toggle')).toHaveText('Ceiling: On');
+  await expect(page.locator('.floorplan-room-ceiling-badge').first()).toContainText('11');
+
+  await page.click('.floorplan-3d-view-btn');
+  const ceil3d = page.locator('.floorplan-3d-ceiling[data-ceiling-height="11"][data-ceiling-style="vaulted"]');
+  await expect(ceil3d).toHaveCount(1);
+});
+
+test('lamps, outlets, TVs, and computers placed inside rooms retain mount height and 3D representation', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  const roomLoc = page.locator('.floorplan-room').first();
+  await roomLoc.click({ position: { x: 14, y: 14 } });
+  await page.locator('.floorplan-insp-input[data-field="label"]').fill('Studio');
+  const rBox = await roomLoc.boundingBox();
+  if (!rBox) throw new Error('Room bounds missing');
+
+  const targets = [
+    { key: 'light-ceiling', dx: 0.3, dy: 0.3, expectedMount: 'ceiling' },
+    { key: 'outlet', dx: 0.7, dy: 0.3, expectedMount: 'wall' },
+    { key: 'tv', dx: 0.3, dy: 0.7, expectedMount: 'wall' },
+    { key: 'computer', dx: 0.7, dy: 0.7, expectedMount: 'floor' },
+  ];
+  for (const t of targets) {
+    await page.click(`.floorplan-symbol-choice[data-symbol-key="${t.key}"]`);
+    await page.mouse.click(rBox.x + rBox.width * t.dx, rBox.y + rBox.height * t.dy);
+  }
+
+  await selectTool(page, 'select');
+  await page.locator('[data-symbol-key="computer"]').first().waitFor({ state: 'attached' });
+  await page.mouse.click(rBox.x + rBox.width * 0.7, rBox.y + rBox.height * 0.7);
+  await expect(page.locator('.floorplan-insp-room')).toContainText('Studio');
+
+  await page.click('.floorplan-3d-view-btn');
+  for (const t of targets) {
+    const node = page.locator(`.floorplan-3d-asset[data-symbol-key="${t.key}"]`).last();
+    await expect(node).toHaveAttribute('data-mount-surface', t.expectedMount);
+    await expect(node).toHaveAttribute('data-room-id', 'studio');
+  }
+});
+
+test('BIM / KG panel auto-links rooms and devices and syncs full BIM payload to Pocket Cloud', async ({ page }) => {
+  let importedPayload = null;
+  await page.route('**/knowledge-graph/api/graph', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        nodes: [
+          { id: 'room:office', type: 'room', label: 'Office', aliases: ['Home Office'], attrs: { roomId: 'office' } },
+          { id: 'device:office_desk_lamp', type: 'device', label: 'Office Desk Lamp', aliases: ['Desk Lamp'], attrs: { source: 'z2m', roomId: 'office' } },
+        ],
+        summary: { nodeCount: 2, edgeCount: 1 },
+      }),
+    });
+  });
+  await page.route('**/home-hub/api/floorplan', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, floorplan: { ok: true } }) });
+  });
+  await page.route('**/home-hub/api/bim', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, bim: { spaces: [] } }) });
+  });
+  await page.route('**/home-hub/api/bim/import-waymark', async (route) => {
+    importedPayload = route.request().postDataJSON();
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, bim: { spaces: [] } }) });
+  });
+  await page.route('**/knowledge-graph/api/sync', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+  });
+
+  await openPlan(page);
+  await page.click('.floorplan-panel-tab[data-tab="bim"]');
+  await expect(page.locator('.floorplan-bim-panel')).toBeVisible();
+  await expect(page.locator('.floorplan-bim-kg-status')).toContainText('Live');
+
+  const firstRoomName = page.locator('.floorplan-bim-room-name').first();
+  await firstRoomName.fill('Office');
+  await firstRoomName.dispatchEvent('change');
+
+  await page.click('.floorplan-compass-btn[data-north-deg="180"]');
+  await page.click('.floorplan-panel-tab[data-tab="symbols"]');
+  await page.click('.floorplan-symbol-choice[data-symbol-key="lamp"]');
+  const r0Box = await page.locator('.floorplan-room').first().boundingBox();
+  if (!r0Box) throw new Error('Room missing');
+  await page.mouse.click(r0Box.x + r0Box.width * 0.5, r0Box.y + r0Box.height * 0.5);
+  await selectTool(page, 'select');
+  await page.mouse.click(r0Box.x + r0Box.width * 0.5, r0Box.y + r0Box.height * 0.5);
+  await page.locator('.floorplan-insp-input[data-field="label"]').fill('Office Desk Lamp');
+
+  await page.click('.floorplan-panel-tab[data-tab="bim"]');
+  await page.click('.floorplan-bim-autolink-btn');
+  await expect(page.locator('.floorplan-bim-kg-pill', { hasText: 'room:office' })).toBeVisible();
+
+  await page.click('.floorplan-bim-sync-btn');
+  await expect.poll(() => importedPayload !== null).toBe(true);
+  expect(importedPayload.floorplan.northAngle).toBe(180);
+  expect(importedPayload.floorplan.items.some(it => it.kgNodeId === 'room:office')).toBe(true);
+  expect(importedPayload.floorplan.items.some(it => it.kgNodeId === 'device:office_desk_lamp')).toBe(true);
+});

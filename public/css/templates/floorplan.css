@@ -576,7 +576,8 @@
 }
 .floorplan-insp-label { flex: 0 0 64px; color: var(--color-text-muted); }
 .floorplan-insp-input,
-.floorplan-insp-layer {
+.floorplan-insp-layer,
+.floorplan-insp-select {
   flex: 1 1 auto;
   min-width: 0;
   height: 32px;
@@ -589,7 +590,8 @@
   background: #fff;
 }
 .floorplan-insp-input:focus,
-.floorplan-insp-layer:focus { outline: 2px solid var(--tint-blue-text); outline-offset: 1px; }
+.floorplan-insp-layer:focus,
+.floorplan-insp-select:focus { outline: 2px solid var(--tint-blue-text); outline-offset: 1px; }
 .floorplan-insp-unit { flex: 0 0 auto; color: var(--color-text-muted); font-size: 0.72rem; }
 .floorplan-insp-style {
   display: flex;
@@ -962,6 +964,7 @@
   /* 16px inputs stop iOS Safari from auto-zooming the page on focus. */
   .floorplan-insp-input,
   .floorplan-insp-layer,
+  .floorplan-insp-select,
   .floorplan-line-type,
   .floorplan-line-weight,
   .floorplan-custom-layer-name { height: 42px; font-size: 16px; }
@@ -1192,6 +1195,8 @@
   .floorplan-snap-pill,
   .floorplan-grid-pill,
   .floorplan-sqft-toggle,
+  .floorplan-ceiling-toggle,
+  .floorplan-compass-widget,
   .floorplan-clear-guard-btn,
   .floorplan-clear-popover,
   .floorplan-mobile-dock,
@@ -1296,6 +1301,7 @@
 .floorplan-snap-pill,
 .floorplan-grid-pill,
 .floorplan-sqft-toggle,
+.floorplan-ceiling-toggle,
 .floorplan-clear-guard-btn {
   border: 1px solid rgba(30, 41, 59, 0.28);
   background: rgba(255,255,255,0.86);
@@ -1307,18 +1313,168 @@
   cursor: pointer;
   backdrop-filter: blur(8px);
 }
-.floorplan-sqft-toggle.active {
+.floorplan-sqft-toggle.active,
+.floorplan-ceiling-toggle.active,
+.floorplan-3d-hud-btn.active {
   background: #eff6ff;
   border-color: var(--tint-blue-text);
   color: #1e3a8a;
 }
-.floorplan-insp-area {
+.floorplan-compass-widget {
+  position: absolute;
+  left: 14px;
+  bottom: 16px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid rgba(30, 41, 59, 0.2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(8px);
+}
+.floorplan-compass-svg { flex: 0 0 auto; display: block; }
+.floorplan-compass-btns { display: inline-flex; align-items: center; gap: 3px; }
+.floorplan-compass-btn {
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.floorplan-compass-btn.active {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+.floorplan-north-input {
+  width: 46px;
+  height: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 0 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-align: center;
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+.floorplan-insp-area,
+.floorplan-insp-facing,
+.floorplan-insp-room {
   flex: 1 1 auto;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 800;
   color: #1d4ed8;
   text-align: right;
 }
+.floorplan-insp-kg-row { gap: 4px; }
+.floorplan-insp-autolink-btn {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #eff6ff;
+  color: #1e3a8a;
+  padding: 4px 7px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.floorplan-bim-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.floorplan-bim-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.floorplan-bim-card-title {
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.floorplan-bim-sub {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+}
+.floorplan-bim-room-row {
+  display: grid;
+  grid-template-columns: 1fr 52px;
+  gap: 5px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--color-border);
+  align-items: center;
+}
+.floorplan-bim-room-row:last-child { border-bottom: 0; }
+.floorplan-bim-room-name,
+.floorplan-bim-room-ceil {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+.floorplan-bim-room-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+.floorplan-bim-kg-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+.floorplan-bim-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.floorplan-bim-autolink-btn,
+.floorplan-bim-sync-btn,
+.floorplan-bim-export-btn {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 7px 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.floorplan-bim-sync-btn {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+}
+.floorplan-bim-export-btn { grid-column: 1 / -1; }
+.floorplan-room-ceiling-badge text { font-size: 9px; font-weight: 800; fill: #0369a1; }
+.floorplan-ceiling-mounted { filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.55)); }
 .floorplan-room-sqft-toggle {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -1545,6 +1701,7 @@
   .floorplan-mobile-overflow-open .floorplan-topbar-right .floorplan-secondary-btn,
   .floorplan-mobile-overflow-open .floorplan-topbar-right .floorplan-export-wrap { display: inline-flex; }
   .floorplan-snap-hud { right: 10px; bottom: 104px; }
+  .floorplan-compass-widget { left: 10px; top: 8px; padding: 3px 6px; }
   .floorplan-3d-hud { left: 10px; bottom: 54px; max-width: calc(100% - 20px); flex-wrap: wrap; }
   .floorplan-3d-readout { display: none; }
 }

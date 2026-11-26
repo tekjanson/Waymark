@@ -7,6 +7,7 @@
 import { el, generateText, analyzeImageWithAI, generateImage, showToast, copyToClipboard } from '../shared.js';
 import { UNITS_PER_FOOT } from './symbols.js';
 import { DEFAULT_WALL_HEIGHT_FT, getWallHeightFt, getFloorElevationFt, getOpeningDimensionsFt } from './view3d.js';
+import { getItemElevationFt, defaultMountForSymbol, getRoomCeilingHeightFt, vectorToCardinal } from './bim-link.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -170,7 +171,10 @@ const OBJECT_HEIGHTS = {
   tv: 30, fridge: 66, bookshelf: 60, dresser: 32, wardrobe: 70, closet: 70,
   nightstand: 20, stove: 34, oven: 34, microwave: 48, dishwasher: 34, island: 34,
   cabinet: 84, sink: 32, 'kitchen-sink': 34, toilet: 16, bathtub: 18, shower: 78,
-  'water-heater': 56, washer: 34, dryer: 34, lamp: 46, plant: 40, piano: 36,
+  'water-heater': 56, washer: 34, dryer: 34, lamp: 18, 'table-lamp': 18, 'floor-lamp': 64,
+  'light-ceiling': 4, 'light-recessed': 3, 'pendant-light': 14, chandelier: 18, 'ceiling-fan': 14,
+  'strip-light': 3, computer: 22, monitor: 18, laptop: 10, 'cluster-node': 18, router: 7,
+  'smart-speaker': 8, camera: 7, 'smart-plug': 4, 'motion-sensor': 4, plant: 40, piano: 36,
   'pool-table': 30, fireplace: 40, mirror: 50, vanity: 34, crib: 28, column: 95,
 };
 
@@ -332,8 +336,15 @@ export function renderPerspectiveView(host, items, camera, options = {}) {
     const key = it.symbolKey || '';
     const entBaseZ = getFloorElevationFt(it.floor, floorElevations) * UNITS_PER_FOOT;
     const openingDims = (cls === 'door' || cls === 'window') ? getOpeningDimensionsFt(it, cls) : null;
-    const objH = openingDims ? (openingDims.heightFt * UNITS_PER_FOOT) : (OBJECT_HEIGHTS[key] || 22);
-    const base = openingDims ? (openingDims.sillFt * UNITS_PER_FOOT) : 0;
+    const defMount = defaultMountForSymbol(key, it.kind, `${it.label || ''} ${it.type || ''}`);
+    const objH = openingDims
+      ? (openingDims.heightFt * UNITS_PER_FOOT)
+      : (Number.isFinite(Number(it.heightFt)) && Number(it.heightFt) > 0
+        ? Number(it.heightFt) * UNITS_PER_FOOT
+        : (OBJECT_HEIGHTS[key] || defMount.heightFt * UNITS_PER_FOOT || 22));
+    const base = openingDims
+      ? (openingDims.sillFt * UNITS_PER_FOOT)
+      : (getItemElevationFt(it, items, defaultWallHeight) * UNITS_PER_FOOT);
     const footprint = openingDims
       ? Math.max(10, openingDims.widthFt * UNITS_PER_FOOT)
       : Math.max(10, it.width || 20);
@@ -529,6 +540,7 @@ export function openFloorplanAiRenderModal({
   currentFloor = 1,
   floorElevations = {},
   defaultWallHeight = DEFAULT_WALL_HEIGHT_FT,
+  northAngle = 0,
 }) {
   const overlay = el('div', { className: 'floorplan-ai-overlay' });
   const modal = el('div', { className: 'floorplan-ai-modal floorplan-ai-render-modal' });
@@ -550,7 +562,7 @@ export function openFloorplanAiRenderModal({
   const camera = firstRoom
     ? { x: firstRoom.x + Math.max(40, firstRoom.width || 120) / 2, y: firstRoom.y + Math.max(34, firstRoom.height || 80) / 2, heading: 0, fov: 72, floor: currentFloor }
     : { x: 480, y: 310, heading: 0, fov: 72, floor: currentFloor };
-  const viewOpts = { currentFloor, floorElevations, defaultWallHeight };
+  const viewOpts = { currentFloor, floorElevations, defaultWallHeight, northAngle };
 
   const renderHost = el('div', { className: 'floorplan-ai-render-host' });
   const details = el('div', { className: 'floorplan-ai-render-details' });
@@ -611,9 +623,15 @@ export function openFloorplanAiRenderModal({
   const renderView = () => {
     renderPerspectiveView(renderHost, items || [], camera, { ...viewOpts, onObjectClick: showObjectDetails });
     details.innerHTML = '';
+    const facing = options.northAngle !== undefined
+      ? vectorToCardinal(Math.cos(hd), Math.sin(hd), options.northAngle).label
+      : null;
+    const roomCeilFt = room ? getRoomCeilingHeightFt(room, defaultWallHeight) : defaultWallHeight;
     details.append(
       el('h4', {}, ['Viewpoint 3D']),
-      el('p', {}, ['Rendered from the camera position and direction shown on the map. Drag on the map to move the camera; drag away from it or use the slider to aim.']),
+      el('p', {}, [
+        `Rendered from the camera position${facing ? ` facing ${facing}` : ''} (ceiling ${roomCeilFt} ft). Drag on the map to move the camera; drag away from it or use the slider to aim.`,
+      ]),
     );
     status.textContent = '3D viewpoint rendered.';
   };

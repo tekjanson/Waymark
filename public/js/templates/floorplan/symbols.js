@@ -510,6 +510,94 @@ const SYMBOL_DRAWERS = {
     const r = Math.min(w, h) * 0.3;
     return [circle(0, 0, r, { stroke: '#b45309', fill: '#fffbeb' }), line(-r, 0, r, 0, { stroke: '#b45309', sw: 1.6 }), line(0, -r * 0.6, 0, r * 0.6, { stroke: '#b45309' })];
   },
+
+  /* ---------- Tech, Lighting & Smart BIM Assets ---------- */
+  computer(w, h) {
+    return [
+      box(-w * 0.45, -h * 0.38, w * 0.62, h * 0.22, { fill: '#1e293b', stroke: '#0f172a', rx: 1 }),
+      rect(w * 0.56, h * 0.28, { rx: 2, fill: '#e2e8f0', stroke: STROKE }),
+      box(w * 0.22, -h * 0.4, w * 0.24, h * 0.8, { fill: '#334155', stroke: '#0f172a', rx: 2 }),
+    ];
+  },
+  monitor(w, h) {
+    return [
+      box(-w * 0.48, -h * 0.35, w * 0.96, h * 0.36, { fill: '#1e293b', stroke: '#0f172a', rx: 1 }),
+      line(0, 0, 0, h * 0.32, { stroke: STROKE, sw: 2 }),
+      line(-w * 0.22, h * 0.32, w * 0.22, h * 0.32, { stroke: STROKE, sw: 1.8 }),
+    ];
+  },
+  laptop(w, h) {
+    return [
+      box(-w * 0.44, -h * 0.42, w * 0.88, h * 0.4, { fill: '#1e293b', stroke: '#0f172a', rx: 1 }),
+      box(-w * 0.44, 0, w * 0.88, h * 0.42, { fill: '#e2e8f0', stroke: STROKE, rx: 1 }),
+    ];
+  },
+  'cluster-node'(w, h) {
+    return [
+      rect(w, h, { rx: 2, fill: '#0f172a', stroke: '#38bdf8' }),
+      line(-w * 0.32, -h * 0.16, w * 0.32, -h * 0.16, { stroke: '#38bdf8' }),
+      line(-w * 0.32, h * 0.16, w * 0.32, h * 0.16, { stroke: '#38bdf8' }),
+      circle(-w * 0.28, 0, 1.3, { fill: '#22c55e', stroke: '#22c55e' }),
+    ];
+  },
+  router(w, h) {
+    return [
+      rect(w * 0.84, h * 0.6, { rx: 2, fill: '#1e293b', stroke: '#38bdf8' }),
+      line(-w * 0.3, -h * 0.3, -w * 0.42, -h * 0.48, { stroke: STROKE, sw: 1.4 }),
+      line(w * 0.3, -h * 0.3, w * 0.42, -h * 0.48, { stroke: STROKE, sw: 1.4 }),
+      circle(0, 0, 1.4, { fill: '#38bdf8', stroke: '#38bdf8' }),
+    ];
+  },
+  'smart-speaker'(w, h) {
+    const r = Math.min(w, h) * 0.44;
+    return [
+      circle(0, 0, r, { fill: '#f1f5f9', stroke: '#ec4899' }),
+      circle(0, 0, r * 0.55, { fill: '#fce7f3', stroke: '#ec4899' }),
+      circle(0, 0, 1.3, { fill: '#db2777', stroke: '#db2777' }),
+    ];
+  },
+  camera(w, h) {
+    return [
+      box(-w * 0.36, -h * 0.32, w * 0.56, h * 0.64, { rx: 2, fill: '#1e293b', stroke: '#0f172a' }),
+      path(`M ${w * 0.2} 0 L ${w * 0.48} ${-h * 0.35} L ${w * 0.48} ${h * 0.35} Z`, { fill: '#bae6fd', stroke: '#0284c7' }),
+    ];
+  },
+  'smart-plug'(w, h) {
+    const r = Math.min(w, h) * 0.46;
+    return [
+      circle(0, 0, r, { stroke: EL, fill: '#ecfdf5' }),
+      line(-r * 0.32, -r * 0.36, -r * 0.32, r * 0.36, { stroke: EL }),
+      line(r * 0.32, -r * 0.36, r * 0.32, r * 0.36, { stroke: EL }),
+      circle(0, r * 0.52, 1.4, { fill: '#22c55e', stroke: '#15803d' }),
+    ];
+  },
+  'motion-sensor'(w, h) {
+    return [
+      circle(0, 0, Math.min(w, h) * 0.28, { fill: '#fffbeb', stroke: '#d97706' }),
+      path(`M ${-w * 0.35} ${h * 0.25} A ${w * 0.45} ${h * 0.45} 0 0 1 ${w * 0.35} ${h * 0.25}`, { stroke: '#f59e0b' }),
+    ];
+  },
+  'floor-lamp'(w, h) {
+    const r = Math.min(w, h) * 0.46;
+    return [
+      circle(0, 0, r, { fill: '#fef3c7', stroke: '#d97706' }),
+      circle(0, 0, r * 0.52, { fill: '#fde68a', stroke: '#b45309' }),
+      circle(0, 0, 1.6, { fill: '#78350f', stroke: '#78350f' }),
+    ];
+  },
+  'table-lamp'(w, h) {
+    const r = Math.min(w, h) * 0.44;
+    return [
+      circle(0, 0, r, { fill: '#fef9c3', stroke: '#ca8a04' }),
+      circle(0, 0, 1.5, { fill: '#b45309', stroke: '#b45309' }),
+    ];
+  },
+  'strip-light'(w, h) {
+    return [
+      svgEl('rect', { x: -w / 2, y: -h * 0.25, width: w, height: h * 0.5, rx: 2, fill: '#fef08a', stroke: EL, 'stroke-width': 1.4 }),
+      line(-w * 0.36, 0, w * 0.36, 0, { stroke: '#ca8a04', sw: 1.5 }),
+    ];
+  },
 };
 
 /* ---------- Label → symbol-key inference ---------- */
@@ -580,6 +668,18 @@ const LABEL_ALIASES = [
   [/\bsink\b|basin/, 'sink'],
   [/\bshower\b/, 'shower'],
   [/\blamp\b/, 'lamp'],
+  [/floor\s*lamp/, 'floor-lamp'],
+  [/table\s*lamp/, 'table-lamp'],
+  [/strip\s*light|led\s*strip/, 'strip-light'],
+  [/smart\s*plug/, 'smart-plug'],
+  [/motion\s*sensor|pir/, 'motion-sensor'],
+  [/smart\s*speaker|speaker|google\s*home|nest\s*mini|echo/, 'smart-speaker'],
+  [/\b(camera|cam)\b/, 'camera'],
+  [/\b(router|wifi|mesh\s*ap)\b/, 'router'],
+  [/\b(cluster|server\s*node|compute\s*node)\b/, 'cluster-node'],
+  [/\b(computer|pc|desktop|workstation)\b/, 'computer'],
+  [/\bmonitor\b/, 'monitor'],
+  [/\blaptop\b/, 'laptop'],
   [/\bplant\b|fern/, 'plant'],
   [/\btrash\b|bin|waste/, 'trash'],
   [/\bcabinet\b|cupboard|pantry/, 'cabinet'],
