@@ -1764,3 +1764,29 @@ test('BIM / KG panel auto-links rooms and devices and syncs full BIM payload to 
   expect(importedPayload.floorplan.items.some(it => it.kgNodeId === 'room:office')).toBe(true);
   expect(importedPayload.floorplan.items.some(it => it.kgNodeId === 'device:office_desk_lamp')).toBe(true);
 });
+
+test('room grouped with wall can be labeled and edited without ungrouping', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  await page.locator('.floorplan-room').first().click({ position: { x: 14, y: 14 } });
+  await clickWall(page, 0, { modifiers: ['Shift'] });
+
+  await expect(page.locator('.floorplan-insp-group')).toBeVisible();
+  await page.click('.floorplan-insp-group');
+  await expect(page.locator('.floorplan-insp-ungroup')).toBeVisible();
+  await expect(page.locator('.floorplan-prop-label-btn')).toBeVisible();
+
+  await page.click('.floorplan-prop-label-btn');
+  const labelInput = page.locator('.floorplan-insp-input[data-field="label"]');
+  await expect(labelInput).toBeFocused();
+  await labelInput.fill('Dining Room');
+
+  await expect(page.locator('.floorplan-room-label-title', { hasText: 'Dining Room' })).toBeVisible();
+  await expect(page.locator('.floorplan-insp-ungroup')).toBeVisible();
+
+  const ceilHInput = page.locator('.floorplan-insp-input[data-field="ceilingHeight"]');
+  await ceilHInput.fill('11');
+  await ceilHInput.press('Enter');
+  await page.click('.floorplan-ceiling-toggle');
+  await expect(page.locator('.floorplan-room-ceiling-badge').first()).toContainText('11');
+});

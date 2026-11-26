@@ -3554,6 +3554,7 @@ const definition = {
       pushUndoCheckpoint();
       const groupId = `grp-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
       targets.forEach((item) => { item.groupId = groupId; });
+      inspectorSig = null;
       renderScene();
       queuePersistDraft();
       setFeedback(`Grouped ${targets.length} objects`);
@@ -3567,6 +3568,7 @@ const definition = {
       }
       pushUndoCheckpoint();
       targets.forEach((item) => { delete item.groupId; });
+      inspectorSig = null;
       renderScene();
       queuePersistDraft();
       setFeedback('Ungrouped');
@@ -3643,7 +3645,8 @@ const definition = {
       propToolbar.querySelectorAll('.floorplan-prop-door').forEach((btn) => {
         btn.classList.toggle('hidden', !hasDoor);
       });
-      const canLabel = editable.length === 1 && !['wall'].includes(editable[0].kind || classifyItem(editable[0])) && !['door', 'window'].includes(fixtureSubtype(editable[0]));
+      const hasEditableRoom = editable.some(item => (item.kind || classifyItem(item)) === 'room');
+      const canLabel = hasEditableRoom || (editable.length === 1 && !['wall'].includes(editable[0].kind || classifyItem(editable[0])) && !['door', 'window'].includes(fixtureSubtype(editable[0])));
       propToolbar.querySelectorAll('.floorplan-prop-label-btn').forEach((btn) => {
         btn.classList.toggle('hidden', !canLabel);
       });
@@ -3829,6 +3832,84 @@ const definition = {
       queuePersistDraft();
     }
 
+    function roomLabelInputRow(rm, fieldName = 'label', labelText = 'Label', onLabelEdit = null) {
+      let labelUndoSaved = false;
+      const input = el('input', {
+        className: 'floorplan-insp-input floorplan-insp-label-input',
+        type: 'text',
+        value: rm.label || '',
+        placeholder: 'Room name (e.g. Kitchen)',
+        list: 'floorplan-room-suggestions',
+        dataset: { field: fieldName },
+        on: {
+          focus: () => { labelUndoSaved = false; },
+          input: (e) => {
+            if (!labelUndoSaved) {
+              pushUndoCheckpoint();
+              labelUndoSaved = true;
+            }
+            rm.label = e.target.value;
+            if (typeof onLabelEdit === 'function') onLabelEdit(rm.label);
+            renderScene();
+            queuePersistDraft();
+          },
+          change: (e) => {
+            rm.label = e.target.value;
+            recordObjectMetadata(rm, 'label', rm.label);
+            if (typeof onLabelEdit === 'function') onLabelEdit(rm.label);
+            queuePersistDraft();
+          },
+          keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
+        },
+      });
+      inspectorRefreshers.push(() => {
+        if (document.activeElement !== input) input.value = rm.label || '';
+        if (typeof onLabelEdit === 'function') onLabelEdit(rm.label || '');
+      });
+      return el('label', { className: 'floorplan-insp-row' }, [
+        el('span', { className: 'floorplan-insp-label' }, [labelText]),
+        input,
+      ]);
+    }
+
+    function roomCeilingAndSqftRows(rm) {
+      const sqftBtn = el('button', {
+        className: `floorplan-room-sqft-toggle${rm.showSqft === false ? '' : ' active'}`,
+        type: 'button',
+        title: 'Toggle square footage label on this room',
+        on: {
+          click: () => {
+            pushUndoCheckpoint();
+            rm.showSqft = rm.showSqft === false ? true : false;
+            inspectorSig = null;
+            renderScene();
+            queuePersistDraft();
+          },
+        },
+      }, [rm.showSqft === false ? 'Sq Ft: Off (room)' : 'Sq Ft: On (room)']);
+      const ceilHRow = feetField('Ceiling H', 'ceilingHeight', () => getRoomCeilingHeightFt(rm, state.defaultWallHeight) * UNITS_PER_FOOT, (u) => {
+        rm.ceilingHeight = clamp(round2(u / UNITS_PER_FOOT), 4, 40);
+      }, { min: 4, step: 0.5 });
+      const ceilingStyleSel = el('select', {
+        className: 'floorplan-insp-select',
+        dataset: { field: 'ceilingStyle' },
+        on: {
+          change: (e) => {
+            pushUndoCheckpoint();
+            rm.ceilingStyle = e.target.value;
+            renderScene();
+            queuePersistDraft();
+          },
+        },
+      }, CEILING_STYLES.map(cs => el('option', { value: cs }, [cs.charAt(0).toUpperCase() + cs.slice(1)])));
+      ceilingStyleSel.value = getRoomCeilingStyle(rm);
+      const ceilStyleRow = el('label', { className: 'floorplan-insp-row' }, [
+        el('span', { className: 'floorplan-insp-label' }, ['Ceiling']),
+        ceilingStyleSel,
+      ]);
+      return [sqftBtn, ceilHRow, ceilStyleRow];
+    }
+
     function buildInspector(selected) {
       inspectorRefreshers = [];
       inspector.innerHTML = '';
@@ -3854,11 +3935,12 @@ const definition = {
             wallTargets.forEach((w) => { w.wallHeight = h; });
           }, { min: 1, step: 0.5 })
           : null;
+        const memberBtnById = new Map();
         const memberButtons = selected.map((m) => {
           const mKind = m.kind || classifyItem(m);
           const mSub = fixtureSubtype(m);
           const mLabel = inspectorTitle(m, mKind, mSub);
-          return el('button', {
+          const btn = el('button', {
             className: 'floorplan-group-member-btn',
             type: 'button',
             dataset: { memberId: String(m.id) },
@@ -3871,9 +3953,33 @@ const definition = {
               },
             },
           }, [mLabel]);
+          memberBtnById.set(String(m.id), btn);
+          return btn;
         });
+        const roomTargets = selected.filter(i => (i.kind || classifyItem(i)) === 'room' && !isMutationLocked(i));
+        const roomRows = [];
+        if (roomTargets.length === 1) {
+          const rm = roomTargets[0];
+          const memberBtn = memberBtnById.get(String(rm.id));
+          roomRows.push(roomLabelInputRow(rm, 'label', 'Room Label', () => {
+            if (memberBtn) memberBtn.textContent = inspectorTitle(rm, 'room', fixtureSubtype(rm));
+          }));
+          roomRows.push(...roomCeilingAndSqftRows(rm));
+        } else if (roomTargets.length > 1) {
+          roomTargets.forEach((rm, idx) => {
+            const memberBtn = memberBtnById.get(String(rm.id));
+            roomRows.push(roomLabelInputRow(rm, idx === 0 ? 'label' : `label-${idx}`, `Room ${idx + 1}`, () => {
+              if (memberBtn) memberBtn.textContent = inspectorTitle(rm, 'room', fixtureSubtype(rm));
+            }));
+          });
+          roomRows.push(feetField('Ceiling H', 'ceilingHeight', () => getRoomCeilingHeightFt(roomTargets[0], state.defaultWallHeight) * UNITS_PER_FOOT, (u) => {
+            const h = clamp(round2(u / UNITS_PER_FOOT), 4, 40);
+            roomTargets.forEach((r) => { r.ceilingHeight = h; });
+          }, { min: 4, step: 0.5 }));
+        }
         inspector.append(
           el('div', { className: 'floorplan-insp-title' }, [`${selected.length} objects selected`]),
+          ...roomRows,
           el('label', { className: 'floorplan-insp-row' }, [el('span', { className: 'floorplan-insp-label' }, ['Layer']), batchLayer]),
           ...(batchWallHeightRow ? [batchWallHeightRow] : []),
           el('div', { className: 'floorplan-group-members' }, [
@@ -3946,42 +4052,9 @@ const definition = {
         rows.push(feetField('Radius', 'radius', () => item.radius || 20, (u) => { item.radius = clamp(u, 2, 2000); }, { min: 0.25 }));
         rows.push(feetField('Diameter', 'diameter', () => (item.radius || 20) * 2, (u) => { item.radius = clamp(u / 2, 2, 2000); }, { min: 0.5 }));
       } else if (kind === 'room') {
-        let labelUndoSaved = false;
-        const labelInput = el('input', {
-          className: 'floorplan-insp-input floorplan-insp-label-input',
-          type: 'text',
-          value: item.label || '',
-          placeholder: 'Room name (e.g. Kitchen)',
-          list: 'floorplan-room-suggestions',
-          dataset: { field: 'label' },
-          on: {
-            focus: () => { labelUndoSaved = false; },
-            input: (e) => {
-              if (!labelUndoSaved) {
-                pushUndoCheckpoint();
-                labelUndoSaved = true;
-              }
-              item.label = e.target.value;
-              titleEl.textContent = inspectorTitle(item, kind, sub);
-              renderScene();
-              queuePersistDraft();
-            },
-            change: (e) => {
-              item.label = e.target.value;
-              recordObjectMetadata(item, 'label', item.label);
-              queuePersistDraft();
-            },
-            keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
-          },
-        });
-        inspectorRefreshers.push(() => {
-          if (document.activeElement !== labelInput) labelInput.value = item.label || '';
+        rows.push(roomLabelInputRow(item, 'label', 'Label', () => {
           titleEl.textContent = inspectorTitle(item, kind, sub);
-        });
-        rows.push(el('label', { className: 'floorplan-insp-row' }, [
-          el('span', { className: 'floorplan-insp-label' }, ['Label']),
-          labelInput,
-        ]));
+        }));
         rows.push(feetField('Width', 'width', () => Math.max(60, item.width || 120), (u) => {
           const snap = captureFloorSnapshot();
           const origBox = getRoomBox(item);
@@ -4005,40 +4078,7 @@ const definition = {
           el('span', { className: 'floorplan-insp-label' }, ['Area']),
           areaValue,
         ]));
-        rows.push(el('button', {
-          className: `floorplan-room-sqft-toggle${item.showSqft === false ? '' : ' active'}`,
-          type: 'button',
-          title: 'Toggle square footage label on this room',
-          on: {
-            click: () => {
-              pushUndoCheckpoint();
-              item.showSqft = item.showSqft === false ? true : false;
-              inspectorSig = null;
-              renderScene();
-              queuePersistDraft();
-            },
-          },
-        }, [item.showSqft === false ? 'Sq Ft: Off (room)' : 'Sq Ft: On (room)']));
-        rows.push(feetField('Ceiling H', 'ceilingHeight', () => getRoomCeilingHeightFt(item, state.defaultWallHeight) * UNITS_PER_FOOT, (u) => {
-          item.ceilingHeight = clamp(round2(u / UNITS_PER_FOOT), 4, 40);
-        }, { min: 4, step: 0.5 }));
-        const ceilingStyleSel = el('select', {
-          className: 'floorplan-insp-select',
-          dataset: { field: 'ceilingStyle' },
-          on: {
-            change: (e) => {
-              pushUndoCheckpoint();
-              item.ceilingStyle = e.target.value;
-              renderScene();
-              queuePersistDraft();
-            },
-          },
-        }, CEILING_STYLES.map(cs => el('option', { value: cs }, [cs.charAt(0).toUpperCase() + cs.slice(1)])));
-        ceilingStyleSel.value = getRoomCeilingStyle(item);
-        rows.push(el('label', { className: 'floorplan-insp-row' }, [
-          el('span', { className: 'floorplan-insp-label' }, ['Ceiling']),
-          ceilingStyleSel,
-        ]));
+        rows.push(...roomCeilingAndSqftRows(item));
         const roomFacingEl = el('span', { className: 'floorplan-insp-facing' }, ['']);
         const refreshRoomFacing = () => {
           const fRooms = state.items.filter(it => (it.kind || classifyItem(it)) === 'room' && getItemFloor(it) === getItemFloor(item));

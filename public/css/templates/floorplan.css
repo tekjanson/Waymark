@@ -548,7 +548,7 @@
   z-index: 7;
   width: 232px;
   max-width: calc(100% - 44px);
-  max-height: calc(100% - 44px);
+  max-height: min(250px, calc(100% - 120px));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
