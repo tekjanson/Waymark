@@ -195,11 +195,19 @@ test('floor controls switch levels and align below overlay', async ({ page }) =>
   await expect(page.locator('.floorplan-floor-indicator')).toContainText('Floor 1');
   await page.click('.floorplan-floor-next');
   await expect(page.locator('.floorplan-floor-indicator')).toContainText('Floor 2');
+  await expect(page.locator('.floorplan-align-btn')).toHaveClass(/active/);
+  await expect(page.locator('.floorplan-room.floorplan-underlay')).toHaveCount(8);
+  await expect(page.locator('.floorplan-room[data-floorplan-item]')).toHaveCount(0);
+  const underlayOpacity = await page.locator('.floorplan-room.floorplan-underlay').first().evaluate(n => Number(n.getAttribute('opacity')));
+  expect(underlayOpacity).toBeLessThan(0.5);
+
+  await page.click('.floorplan-align-btn');
+  await expect(page.locator('.floorplan-align-btn')).not.toHaveClass(/active/);
   await expect(page.locator('.floorplan-room')).toHaveCount(0);
 
   await page.click('.floorplan-align-btn');
   await expect(page.locator('.floorplan-align-btn')).toHaveClass(/active/);
-  await expect(page.locator('.floorplan-room')).toHaveCount(8);
+  await expect(page.locator('.floorplan-room.floorplan-underlay')).toHaveCount(8);
 });
 
 test('undo via ctrl+z removes last draw action', async ({ page }) => {
@@ -923,11 +931,14 @@ test('off-center rooms stay off-center after resize updates', async ({ page }) =
       if (String(item.id) !== id) return item;
       return { ...item, x: 1200, y: 260, width: 140, height: 100 };
     });
-    localStorage.setItem(key, JSON.stringify({ ...parsed, items: updated }));
+    const nextDraft = { ...parsed, items: updated, updatedAt: new Date(Date.now() + 5000).toISOString() };
+    delete nextDraft.syncedAt;
+    localStorage.setItem(key, JSON.stringify(nextDraft));
   }, roomId);
 
   await page.reload();
   await page.waitForSelector('.floorplan-board', { timeout: 5_000 });
+  await page.click('.floorplan-zoom-fit');
   await selectTool(page, 'select');
   // Select the moved room at its actual on-screen position. boundingBox reflects
   // whatever viewBox the board settled on after reload, so the click lands on the
@@ -1275,4 +1286,344 @@ test('view-switcher buttons remain clickable (not blocked by the HUD)', async ({
   const blueprint = page.locator('.floorplan-view-btn[data-view="blueprint"]');
   await blueprint.click();
   await expect(blueprint).toHaveClass(/active/);
+});
+
+/* ---------- Multi-floor underlay, connected room/wall geometry, 3D walls & floor elevation ---------- */
+
+async function worldToClient(page, wx, wy) {
+  return page.evaluate(({ x, y }) => {
+    const svg = document.querySelector('.floorplan-svg');
+    const pt = svg.createSVGPoint();
+    pt.x = x;
+    pt.y = y;
+    const screen = pt.matrixTransform(svg.getScreenCTM());
+    return { x: screen.x, y: screen.y };
+  }, { x: wx, y: wy });
+}
+
+test('dragging a connected wall resizes the attached room and keeps corners joined', async ({ page }) => {
+  await openPlan(page);
+  await page.click('.floorplan-floor-next');
+  await page.click('.floorplan-align-btn');
+  await expect(page.locator('.floorplan-room')).toHaveCount(0);
+
+  await selectTool(page, 'room');
+  const p1 = await worldToClient(page, 160, 140);
+  const p2 = await worldToClient(page, 300, 260);
+  await page.mouse.move(p1.x, p1.y);
+  await page.mouse.down();
+  await page.mouse.move(p2.x, p2.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.floorplan-room')).toHaveCount(1);
+
+  await page.click('.floorplan-auto-wall-btn');
+  await expect(page.locator('.floorplan-wall')).toHaveCount(4);
+
+  const widthBefore = await page.locator('.floorplan-room').first().evaluate(n => Number(n.getAttribute('width')));
+  expect(widthBefore).toBe(140);
+
+  // Select and drag the east wall (x = 300, y = 140..260) right by +60 world units.
+  await selectTool(page, 'select');
+  const eastMid = await worldToClient(page, 300, 200);
+  const eastTarget = await worldToClient(page, 360, 200);
+  await page.mouse.move(eastMid.x, eastMid.y);
+  await page.mouse.down();
+  await page.mouse.move(eastTarget.x, eastTarget.y, { steps: 10 });
+  await page.mouse.up();
+
+  const widthAfter = await page.locator('.floorplan-room').first().evaluate(n => Number(n.getAttribute('width')));
+  expect(widthAfter).toBeGreaterThanOrEqual(190);
+
+  // Confirm horizontal north & south walls stretched to meet the moved east wall.
+  const wallMaxX = await page.locator('.floorplan-wall').evaluateAll(nodes =>
+    Math.max(...nodes.map(n => Math.max(Number(n.getAttribute('x1')), Number(n.getAttribute('x2')))))
+  );
+  expect(wallMaxX).toBeGreaterThanOrEqual(350);
+});
+
+test('resizing or moving a room moves its connected perimeter walls', async ({ page }) => {
+  await openPlan(page);
+  await page.click('.floorplan-floor-next');
+  await page.click('.floorplan-align-btn');
+
+  await selectTool(page, 'room');
+  const p1 = await worldToClient(page, 180, 150);
+  const p2 = await worldToClient(page, 300, 250);
+  await page.mouse.move(p1.x, p1.y);
+  await page.mouse.down();
+  await page.mouse.move(p2.x, p2.y, { steps: 8 });
+  await page.mouse.up();
+
+  await page.click('.floorplan-auto-wall-btn');
+  await expect(page.locator('.floorplan-wall')).toHaveCount(4);
+
+  await selectTool(page, 'select');
+  const roomCenter = await worldToClient(page, 240, 200);
+  await page.mouse.click(roomCenter.x, roomCenter.y);
+
+  const seHandle = page.locator('.floorplan-resize-handle[data-floorplan-handle="room-se"]');
+  const hBox = await seHandle.boundingBox();
+  if (!hBox) throw new Error('room-se handle missing');
+  const resizeTarget = await worldToClient(page, 360, 300);
+  await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resizeTarget.x, resizeTarget.y, { steps: 10 });
+  await page.mouse.up();
+
+  const resizedBox = await page.locator('.floorplan-room').first().evaluate(n => ({
+    x: Number(n.getAttribute('x')),
+    y: Number(n.getAttribute('y')),
+    w: Number(n.getAttribute('width')),
+    h: Number(n.getAttribute('height')),
+  }));
+  expect(resizedBox.w).toBeGreaterThanOrEqual(170);
+  expect(resizedBox.h).toBeGreaterThanOrEqual(140);
+
+  const wallsAfterResize = await page.locator('.floorplan-wall').evaluateAll(nodes => nodes.map(n => ({
+    x1: Number(n.getAttribute('x1')),
+    y1: Number(n.getAttribute('y1')),
+    x2: Number(n.getAttribute('x2')),
+    y2: Number(n.getAttribute('y2')),
+  })));
+  expect(Math.max(...wallsAfterResize.map(w => Math.max(w.x1, w.x2)))).toBeCloseTo(resizedBox.x + resizedBox.w, 0);
+  expect(Math.max(...wallsAfterResize.map(w => Math.max(w.y1, w.y2)))).toBeCloseTo(resizedBox.y + resizedBox.h, 0);
+
+  // Move the room body and verify all 4 perimeter walls move together.
+  const dragFrom = await worldToClient(page, resizedBox.x + 50, resizedBox.y + 50);
+  const dragTo = await worldToClient(page, resizedBox.x + 110, resizedBox.y + 90);
+  await page.mouse.move(dragFrom.x, dragFrom.y);
+  await page.mouse.down();
+  await page.mouse.move(dragTo.x, dragTo.y, { steps: 8 });
+  await page.mouse.up();
+
+  const movedX = await page.locator('.floorplan-room').first().evaluate(n => Number(n.getAttribute('x')));
+  expect(movedX).toBeGreaterThan(resizedBox.x + 30);
+  const wallMinXAfterMove = await page.locator('.floorplan-wall').evaluateAll(nodes =>
+    Math.min(...nodes.map(n => Math.min(Number(n.getAttribute('x1')), Number(n.getAttribute('x2')))))
+  );
+  expect(wallMinXAfterMove).toBeCloseTo(movedX, 0);
+});
+
+test('3D view draws walls in 3D with configurable and editable wall height', async ({ page }) => {
+  await openPlan(page);
+  await page.click('.floorplan-3d-view-btn');
+  await expect(page.locator('.floorplan-3d-svg')).toBeVisible();
+  await expect(page.locator('.floorplan-3d-wall').first()).toBeVisible();
+
+  const beforeWalls = await page.locator('.floorplan-3d-wall').count();
+  await page.fill('.floorplan-wall-height-input', '12');
+
+  const box3d = await page.locator('.floorplan-3d-svg').boundingBox();
+  if (!box3d) throw new Error('3D canvas not visible');
+  await page.mouse.move(box3d.x + box3d.width * 0.35, box3d.y + box3d.height * 0.55);
+  await page.mouse.down();
+  await page.mouse.move(box3d.x + box3d.width * 0.55, box3d.y + box3d.height * 0.55, { steps: 10 });
+  await page.mouse.up();
+
+  await expect(page.locator('.floorplan-3d-wall')).toHaveCount(beforeWalls + 1);
+  const newWall = page.locator('.floorplan-3d-wall[data-wall-height="12"]').first();
+  await expect(newWall).toHaveCount(1);
+
+  await selectTool(page, 'select');
+  await newWall.locator('polygon').first().click({ force: true });
+  const heightInput = page.locator('.floorplan-insp-input[data-field="wallHeight"]');
+  await expect(heightInput).toBeVisible();
+  await heightInput.fill('6');
+  await heightInput.press('Enter');
+
+  await expect(page.locator('.floorplan-3d-wall[data-wall-height="6"]')).toHaveCount(1);
+});
+
+test('upper floor places at configurable elevation in 3D with toggleable lower-floor underlay', async ({ page }) => {
+  await openPlan(page);
+  await page.click('.floorplan-floor-next');
+  await expect(page.locator('.floorplan-floor-indicator')).toContainText('Floor 2');
+  const elevInput = page.locator('.floorplan-floor-elevation-input');
+  await expect(elevInput).toHaveValue('10');
+
+  await elevInput.fill('14');
+  await elevInput.press('Enter');
+
+  await page.click('.floorplan-3d-view-btn');
+  await expect(page.locator('.floorplan-3d-svg')).toBeVisible();
+  await expect(page.locator('.floorplan-3d-wall[data-floor="1"]')).toHaveCount(12);
+
+  const box3d = await page.locator('.floorplan-3d-svg').boundingBox();
+  if (!box3d) throw new Error('3D canvas not visible');
+  await page.mouse.move(box3d.x + box3d.width * 0.4, box3d.y + box3d.height * 0.45);
+  await page.mouse.down();
+  await page.mouse.move(box3d.x + box3d.width * 0.6, box3d.y + box3d.height * 0.45, { steps: 8 });
+  await page.mouse.up();
+
+  await expect(page.locator('.floorplan-3d-wall[data-floor="2"]')).toHaveCount(1);
+  await expect(page.locator('.floorplan-3d-wall[data-floor="2"]').first()).toHaveAttribute('data-elevation', '14');
+
+  // Toggle Floor 1 underlay off and verify Floor 1 walls disappear while Floor 2 stays.
+  await page.click('.floorplan-align-btn');
+  await expect(page.locator('.floorplan-3d-wall[data-floor="1"]')).toHaveCount(0);
+  await expect(page.locator('.floorplan-3d-wall[data-floor="2"]')).toHaveCount(1);
+});
+
+test('rooms can be labeled and toggle square footage globally and per room', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  const firstRoom = page.locator('.floorplan-room').first();
+  const roomBox = await firstRoom.boundingBox();
+  if (!roomBox) throw new Error('Room not visible');
+  await page.mouse.click(roomBox.x + roomBox.width / 2, roomBox.y + roomBox.height / 2);
+
+  const labelInput = page.locator('.floorplan-insp-input[data-field="label"]');
+  await expect(labelInput).toBeVisible();
+  await labelInput.fill('Sunroom');
+  await expect(page.locator('.floorplan-room-label-title', { hasText: 'Sunroom' })).toBeVisible();
+  await expect(page.locator('.floorplan-insp-area')).toContainText('sq ft');
+
+  const sqftCountBefore = await page.locator('.floorplan-room-label-sub').count();
+  expect(sqftCountBefore).toBeGreaterThan(0);
+
+  // Global Sq Ft toggle hides all room sq footage text while preserving labels
+  await page.click('.floorplan-sqft-toggle');
+  await expect(page.locator('.floorplan-sqft-toggle')).toHaveText('Sq Ft: Off');
+  await expect(page.locator('.floorplan-room-label-sub')).toHaveCount(0);
+  await expect(page.locator('.floorplan-room-label-title', { hasText: 'Sunroom' })).toBeVisible();
+
+  await page.click('.floorplan-sqft-toggle');
+  await expect(page.locator('.floorplan-sqft-toggle')).toHaveText('Sq Ft: On');
+  await expect(page.locator('.floorplan-room-label-sub')).toHaveCount(sqftCountBefore);
+
+  // Per-room Sq Ft toggle hides only that room's sq footage
+  await page.click('.floorplan-room-sqft-toggle');
+  await expect(page.locator('.floorplan-room-sqft-toggle')).toContainText('Off');
+  await expect(page.locator('.floorplan-room-label-sub')).toHaveCount(sqftCountBefore - 1);
+
+  // 3D view also honors Sq Ft toggle
+  await page.click('.floorplan-3d-view-btn');
+  await expect(page.locator('.floorplan-3d-room-sqft').first()).toBeVisible();
+  await page.click('.floorplan-3d-sqft-toggle');
+  await expect(page.locator('.floorplan-3d-room-sqft')).toHaveCount(0);
+});
+
+test('windows can be sized by width, length, height, and sill height in 2D and 3D', async ({ page }) => {
+  await openPlan(page);
+  const firstWall = page.locator('.floorplan-wall').first();
+  const wBox = await firstWall.boundingBox();
+  if (!wBox) throw new Error('Wall not visible');
+
+  await selectTool(page, 'window');
+  await page.mouse.click(wBox.x + wBox.width / 2, wBox.y + wBox.height / 2);
+
+  await selectTool(page, 'select');
+  const winNode = page.locator('.floorplan-window').last();
+  const winId = await winNode.getAttribute('data-floorplan-item');
+  if (!winId) throw new Error('Expected window item id');
+  await winNode.click({ force: true });
+
+  const widthInput = page.locator('.floorplan-insp-input[data-field="width"]');
+  const lengthInput = page.locator('.floorplan-insp-input[data-field="length"]');
+  const heightInput = page.locator('.floorplan-insp-input[data-field="openingHeight"]');
+  const sillInput = page.locator('.floorplan-insp-input[data-field="sillHeight"]');
+
+  await expect(widthInput).toBeVisible();
+  await expect(lengthInput).toBeVisible();
+  await expect(heightInput).toBeVisible();
+  await expect(sillInput).toBeVisible();
+
+  await widthInput.fill('5');
+  await widthInput.press('Enter');
+  await lengthInput.fill('0.75');
+  await lengthInput.press('Enter');
+  await heightInput.fill('6');
+  await heightInput.press('Enter');
+  await sillInput.fill('2.5');
+  await sillInput.press('Enter');
+
+  await page.click('.floorplan-3d-view-btn');
+  const win3d = page.locator(`.floorplan-3d-svg [data-floorplan-3d-opening="${winId}"][data-opening-subtype="window"]`);
+  await expect(win3d).toHaveAttribute('data-opening-width', '5');
+  await expect(win3d).toHaveAttribute('data-opening-length', '0.75');
+  await expect(win3d).toHaveAttribute('data-opening-height', '6');
+  await expect(win3d).toHaveAttribute('data-sill-height', '2.5');
+});
+
+test('doors can be sized by width, length, height, and sill height in 2D and 3D', async ({ page }) => {
+  await openPlan(page);
+  const firstWall = page.locator('.floorplan-wall').first();
+  const wBox = await firstWall.boundingBox();
+  if (!wBox) throw new Error('Wall not visible');
+
+  await selectTool(page, 'door');
+  await page.mouse.click(wBox.x + wBox.width / 2, wBox.y + wBox.height / 2);
+
+  await selectTool(page, 'select');
+  const doorNode = page.locator('.floorplan-door').last();
+  const doorId = await doorNode.getAttribute('data-floorplan-item');
+  if (!doorId) throw new Error('Expected door item id');
+  await doorNode.click({ force: true });
+
+  const widthInput = page.locator('.floorplan-insp-input[data-field="width"]');
+  const lengthInput = page.locator('.floorplan-insp-input[data-field="length"]');
+  const heightInput = page.locator('.floorplan-insp-input[data-field="openingHeight"]');
+  const sillInput = page.locator('.floorplan-insp-input[data-field="sillHeight"]');
+
+  await widthInput.fill('4');
+  await widthInput.press('Enter');
+  await lengthInput.fill('1');
+  await lengthInput.press('Enter');
+  await heightInput.fill('8');
+  await heightInput.press('Enter');
+  await sillInput.fill('0.5');
+  await sillInput.press('Enter');
+
+  await page.click('.floorplan-3d-view-btn');
+  const door3d = page.locator(`.floorplan-3d-svg [data-floorplan-3d-opening="${doorId}"][data-opening-subtype="door"]`);
+  await expect(door3d).toHaveAttribute('data-opening-width', '4');
+  await expect(door3d).toHaveAttribute('data-opening-length', '1');
+  await expect(door3d).toHaveAttribute('data-opening-height', '8');
+  await expect(door3d).toHaveAttribute('data-sill-height', '0.5');
+});
+
+test('grouped objects remain manipulable via group resize handles and direct member editing', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  await page.locator('.floorplan-room').nth(0).click({ position: { x: 14, y: 14 } });
+  await page.locator('.floorplan-room').nth(1).click({ modifiers: ['Shift'], position: { x: 14, y: 14 } });
+  await page.click('.floorplan-insp-group');
+
+  await expect(page.locator('.floorplan-group-box')).toHaveCount(1);
+  const seHandle = page.locator('.floorplan-group-handle[data-floorplan-handle="grp-se"]');
+  await expect(seHandle).toBeVisible();
+
+  const beforeRoom0 = await page.locator('.floorplan-room').nth(0).evaluate(n => ({
+    w: Number(n.getAttribute('width')),
+    h: Number(n.getAttribute('height')),
+  }));
+  const hBox = await seHandle.boundingBox();
+  if (!hBox) throw new Error('Group SE handle not visible');
+  await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hBox.x + hBox.width / 2 + 60, hBox.y + hBox.height / 2 + 40, { steps: 8 });
+  await page.mouse.up();
+
+  const afterRoom0 = await page.locator('.floorplan-room').nth(0).evaluate(n => ({
+    w: Number(n.getAttribute('width')),
+    h: Number(n.getAttribute('height')),
+  }));
+  expect(afterRoom0.w).toBeGreaterThan(beforeRoom0.w + 20);
+  expect(afterRoom0.h).toBeGreaterThan(beforeRoom0.h + 15);
+
+  // Edit a member directly without ungrouping, then return to group selection
+  const memberBtns = page.locator('.floorplan-group-member-btn');
+  await expect(memberBtns).toHaveCount(2);
+  await memberBtns.first().click();
+
+  const widthInput = page.locator('.floorplan-insp-input[data-field="width"]');
+  await expect(widthInput).toBeVisible();
+  await widthInput.fill('20');
+  await widthInput.press('Enter');
+
+  const selectGroupBtn = page.locator('.floorplan-insp-select-group');
+  await expect(selectGroupBtn).toBeVisible();
+  await selectGroupBtn.click();
+  await expect(page.locator('.floorplan-group-box')).toHaveCount(1);
+  await expect(page.locator('.floorplan-insp-ungroup')).toBeVisible();
 });

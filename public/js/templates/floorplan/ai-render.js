@@ -5,6 +5,8 @@
    ============================================================ */
 
 import { el, generateText, analyzeImageWithAI, generateImage, showToast, copyToClipboard } from '../shared.js';
+import { UNITS_PER_FOOT } from './symbols.js';
+import { DEFAULT_WALL_HEIGHT_FT, getWallHeightFt, getFloorElevationFt, getOpeningDimensionsFt } from './view3d.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -193,9 +195,12 @@ function roomBoxAt(items, x, y) {
  * @param {Object[]} items — floor plan items
  * @param {{x:number,y:number,heading:number,fov?:number}} camera — plan-space camera
  */
-export function renderPerspectiveView(host, items, camera) {
-  const options = arguments[3] || {};
+export function renderPerspectiveView(host, items, camera, options = {}) {
   const showAnnotations = options.annotations !== false;
+  const floorElevations = options.floorElevations || {};
+  const defaultWallHeight = options.defaultWallHeight || DEFAULT_WALL_HEIGHT_FT;
+  const cameraFloor = camera.floor || options.currentFloor || 1;
+  const camBaseZ = getFloorElevationFt(cameraFloor, floorElevations) * UNITS_PER_FOOT;
   host.innerHTML = '';
   const VW = 900;
   const VH = 500;
@@ -211,7 +216,21 @@ export function renderPerspectiveView(host, items, camera) {
     ]),
   ]));
 
-  const room = roomBoxAt(items, camera.x, camera.y);
+  const planWalls = (items || [])
+    .filter(i => i && (i.kind === 'wall' || /wall/i.test(String(i.type || ''))))
+    .map(w => ({ wall: w, ...wallEndpoints(w) }));
+
+  let room = roomBoxAt(items, camera.x, camera.y);
+  if (!room && planWalls.length > 0) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    planWalls.forEach((w) => {
+      minX = Math.min(minX, w.x1, w.x2);
+      minY = Math.min(minY, w.y1, w.y2);
+      maxX = Math.max(maxX, w.x1, w.x2);
+      maxY = Math.max(maxY, w.y1, w.y2);
+    });
+    room = { x: minX, y: minY, w: Math.max(40, maxX - minX), h: Math.max(34, maxY - minY), label: `Floor ${cameraFloor}` };
+  }
   if (!room) {
     svg.append(svgEl('rect', { x: 0, y: 0, width: VW, height: VH, fill: '#0f172a' }));
     svg.append(svgEl('text', { x: VW / 2, y: VH / 2, 'text-anchor': 'middle', fill: '#e2e8f0', 'font-size': 20, 'font-weight': 700 }, ['Add a room, then place the camera inside it.']));
@@ -219,8 +238,7 @@ export function renderPerspectiveView(host, items, camera) {
     return;
   }
 
-  const ceilH = 95;
-  const eyeH = 55;
+  const eyeH = camBaseZ + 55;
   const near = 5;
   const fov = ((camera.fov || 72) * Math.PI) / 180;
   const focal = (VW / 2) / Math.tan(fov / 2);
@@ -254,12 +272,8 @@ export function renderPerspectiveView(host, items, camera) {
   svg.append(svgEl('rect', { x: 0, y: 0, width: VW, height: horizon, fill: 'url(#wm-ceil)' }));
   svg.append(svgEl('rect', { x: 0, y: horizon, width: VW, height: VH - horizon, fill: 'url(#wm-floor)' }));
 
-  const planWalls = (items || [])
-    .filter(i => i && (i.kind === 'wall' || /wall/i.test(String(i.type || ''))))
-    .map(wallEndpoints);
-
   // Room/wall segments as depth-sorted quads. Prefer authored walls so
-  // bumpouts and non-rectangular shells render instead of a plain box.
+  // bumpouts, custom wall heights, and floor elevations render accurately.
   const corners = [
     { x: room.x, y: room.y },
     { x: room.x + room.w, y: room.y },
@@ -268,16 +282,20 @@ export function renderPerspectiveView(host, items, camera) {
   ];
   const wallQuads = [];
   const sourceWalls = planWalls.length > 0
-    ? planWalls.map(e => [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }])
-    : corners.map((p, i) => [p, corners[(i + 1) % corners.length]]);
-  sourceWalls.forEach(([p1, p2]) => {
+    ? planWalls.map((e) => {
+      const z0 = getFloorElevationFt(e.wall?.floor, floorElevations) * UNITS_PER_FOOT;
+      const z1 = z0 + getWallHeightFt(e.wall, defaultWallHeight) * UNITS_PER_FOOT;
+      return [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }, z0, z1];
+    })
+    : corners.map((p, i) => [p, corners[(i + 1) % corners.length], camBaseZ, camBaseZ + defaultWallHeight * UNITS_PER_FOOT]);
+  sourceWalls.forEach(([p1, p2, z0, z1]) => {
     const clipped = clipNear(toCam(p1.x, p1.y), toCam(p2.x, p2.y));
     if (!clipped) return;
     const [ca, cb] = clipped;
-    const fa = proj(ca, 0);
-    const fb = proj(cb, 0);
-    const ta = proj(ca, ceilH);
-    const tb = proj(cb, ceilH);
+    const fa = proj(ca, z0);
+    const fb = proj(cb, z0);
+    const ta = proj(ca, z1);
+    const tb = proj(cb, z1);
     wallQuads.push({ pts: `${fa.x},${fa.y} ${fb.x},${fb.y} ${tb.x},${tb.y} ${ta.x},${ta.y}`, depth: (ca.depth + cb.depth) / 2 });
   });
   wallQuads.sort((a, b) => b.depth - a.depth);
@@ -312,11 +330,15 @@ export function renderPerspectiveView(host, items, camera) {
   entities.forEach((e) => {
     const { it, cam: cc, cls } = e;
     const key = it.symbolKey || '';
-    const objH = cls === 'door' ? 72 : cls === 'window' ? 42 : (OBJECT_HEIGHTS[key] || 22);
-    const base = cls === 'window' ? 32 : 0; // windows float off the floor
-    const footprint = Math.max(10, it.width || 20);
-    const foot = proj(cc, base);
-    const top = proj(cc, base + objH);
+    const entBaseZ = getFloorElevationFt(it.floor, floorElevations) * UNITS_PER_FOOT;
+    const openingDims = (cls === 'door' || cls === 'window') ? getOpeningDimensionsFt(it, cls) : null;
+    const objH = openingDims ? (openingDims.heightFt * UNITS_PER_FOOT) : (OBJECT_HEIGHTS[key] || 22);
+    const base = openingDims ? (openingDims.sillFt * UNITS_PER_FOOT) : 0;
+    const footprint = openingDims
+      ? Math.max(10, openingDims.widthFt * UNITS_PER_FOOT)
+      : Math.max(10, it.width || 20);
+    const foot = proj(cc, entBaseZ + base);
+    const top = proj(cc, entBaseZ + base + objH);
     const wpx = Math.max(6, (footprint / cc.depth) * focal);
     const x = foot.x - wpx / 2;
     const yTop = top.y;
@@ -356,9 +378,9 @@ export function renderPerspectiveView(host, items, camera) {
   host.appendChild(svg);
 }
 
-async function renderPhotorealReference(items, camera) {
+async function renderPhotorealReference(items, camera, options = {}) {
   const referenceHost = document.createElement('div');
-  renderPerspectiveView(referenceHost, items, camera, { annotations: false });
+  renderPerspectiveView(referenceHost, items, camera, { ...options, annotations: false });
   const svg = referenceHost.querySelector('svg');
   if (!svg) throw new Error('Could not render the current 3D view.');
 
@@ -502,7 +524,12 @@ function buildCameraMap(items, camera, onChange) {
   return { svg, redraw };
 }
 
-export function openFloorplanAiRenderModal({ items }) {
+export function openFloorplanAiRenderModal({
+  items,
+  currentFloor = 1,
+  floorElevations = {},
+  defaultWallHeight = DEFAULT_WALL_HEIGHT_FT,
+}) {
   const overlay = el('div', { className: 'floorplan-ai-overlay' });
   const modal = el('div', { className: 'floorplan-ai-modal floorplan-ai-render-modal' });
   const close = () => overlay.remove();
@@ -516,10 +543,14 @@ export function openFloorplanAiRenderModal({ items }) {
   const status = el('div', { className: 'floorplan-ai-status' }, ['Place and aim the camera, render the 3D view, then generate a photo from that same model view.']);
 
   // ---- Camera placement ----
-  const firstRoom = (items || []).find(i => (i.kind === 'room') || /room/i.test(String(i.type || '')));
+  const floorItems = (items || []).filter(i => (Number(i?.floor) || 1) === currentFloor);
+  const firstRoom = floorItems.find(i => (i.kind === 'room') || /room/i.test(String(i.type || '')))
+    || (items || []).find(i => (i.kind === 'room') || /room/i.test(String(i.type || '')));
+  const hasGeometry = Boolean(firstRoom || (items || []).some(i => i.kind === 'wall' || /wall/i.test(String(i.type || ''))));
   const camera = firstRoom
-    ? { x: firstRoom.x + Math.max(40, firstRoom.width || 120) / 2, y: firstRoom.y + Math.max(34, firstRoom.height || 80) / 2, heading: 0, fov: 72 }
-    : { x: 480, y: 310, heading: 0, fov: 72 };
+    ? { x: firstRoom.x + Math.max(40, firstRoom.width || 120) / 2, y: firstRoom.y + Math.max(34, firstRoom.height || 80) / 2, heading: 0, fov: 72, floor: currentFloor }
+    : { x: 480, y: 310, heading: 0, fov: 72, floor: currentFloor };
+  const viewOpts = { currentFloor, floorElevations, defaultWallHeight };
 
   const renderHost = el('div', { className: 'floorplan-ai-render-host' });
   const details = el('div', { className: 'floorplan-ai-render-details' });
@@ -578,7 +609,7 @@ export function openFloorplanAiRenderModal({ items }) {
   });
 
   const renderView = () => {
-    renderPerspectiveView(renderHost, items || [], camera, { onObjectClick: showObjectDetails });
+    renderPerspectiveView(renderHost, items || [], camera, { ...viewOpts, onObjectClick: showObjectDetails });
     details.innerHTML = '';
     details.append(
       el('h4', {}, ['Viewpoint 3D']),
@@ -653,9 +684,9 @@ export function openFloorplanAiRenderModal({ items }) {
   photorealBtn.addEventListener('click', async () => {
     photorealBtn.disabled = true;
     try {
-      if (!firstRoom) throw new Error('Add a room before generating a photoreal view.');
+      if (!hasGeometry) throw new Error('Add a room before generating a photoreal view.');
       status.textContent = 'Preparing a clean reference from the current 3D view…';
-      const referenceImage = await renderPhotorealReference(items || [], camera);
+      const referenceImage = await renderPhotorealReference(items || [], camera, viewOpts);
       let fullPrompt = photorealPrompt(items || []);
       let enriched = false;
       status.textContent = 'Refining surface and lighting details with Gemini…';
@@ -704,5 +735,5 @@ export function openFloorplanAiRenderModal({ items }) {
   });
   document.body.appendChild(overlay);
   // Render an initial 3D view so the modal is immediately useful.
-  if (firstRoom) renderView();
+  if (hasGeometry) renderView();
 }

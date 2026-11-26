@@ -29,8 +29,8 @@
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 8px 12px;
   background: #fff;
   border-bottom: 1px solid var(--color-border);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -39,35 +39,35 @@
 .floorplan-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-weight: 800;
   color: var(--color-text);
   white-space: nowrap;
 }
 
-.floorplan-title-icon { font-size: 1.15rem; }
-.floorplan-title { font-size: 1.02rem; letter-spacing: -0.02em; }
+.floorplan-title-icon { font-size: 1.05rem; }
+.floorplan-title { font-size: 0.94rem; letter-spacing: -0.02em; }
 
 .floorplan-topbar-center {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   margin: 0 auto;
 }
 
 .floorplan-topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
   justify-content: flex-end;
 }
 
 .floorplan-floor-controls {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
+  gap: 2px;
+  padding: 2px;
   border-radius: 10px;
   background: #f1f5f9;
   border: 1px solid var(--color-border);
@@ -78,9 +78,9 @@
   background: transparent;
   color: var(--color-text);
   border-radius: 7px;
-  width: 30px;
-  height: 30px;
-  font-size: 1.1rem;
+  width: 24px;
+  height: 26px;
+  font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
@@ -90,12 +90,12 @@
 .floorplan-floor-btn:hover { background: #e2e8f0; }
 
 .floorplan-floor-indicator {
-  min-width: 62px;
+  min-width: 50px;
   text-align: center;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 800;
   color: #1e3a8a;
-  padding: 0 6px;
+  padding: 0 4px;
 }
 
 .floorplan-toggle-btn {
@@ -103,8 +103,8 @@
   background: #fff;
   color: var(--color-text);
   border-radius: 9px;
-  padding: 8px 12px;
-  font-size: 0.76rem;
+  padding: 6px 9px;
+  font-size: 0.72rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -117,15 +117,69 @@
   color: #1e3a8a;
 }
 
+.floorplan-elevation-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid var(--color-border);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.floorplan-floor-elevation-input {
+  width: 38px;
+  height: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 0 3px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--color-text);
+  background: #fff;
+  text-align: right;
+}
+.floorplan-floor-elevation-input:focus { outline: 2px solid var(--tint-blue-text); outline-offset: 1px; }
+
+.floorplan-wall-height-control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+.floorplan-wall-height-label { flex: 1 1 auto; white-space: nowrap; }
+.floorplan-wall-height-input {
+  width: 48px;
+  height: 26px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 0 4px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--color-text);
+  background: #fff;
+  text-align: right;
+}
+.floorplan-wall-height-input:focus { outline: 2px solid var(--tint-blue-text); outline-offset: 1px; }
+
 .floorplan-secondary-btn {
   border: 1px solid var(--color-border);
   background: #fff;
   color: var(--color-text);
-  padding: 8px 13px;
+  padding: 6px 9px;
   border-radius: 9px;
   cursor: pointer;
   font-weight: 700;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   white-space: nowrap;
   transition: background var(--transition), border-color var(--transition);
 }
@@ -135,11 +189,11 @@
   border: 1px solid var(--color-primary);
   background: var(--color-primary);
   color: #fff;
-  padding: 8px 16px;
+  padding: 6px 11px;
   border-radius: 9px;
   cursor: pointer;
   font-weight: 800;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   white-space: nowrap;
 }
 .floorplan-export-btn:hover { filter: brightness(1.05); }
@@ -315,7 +369,8 @@
 .floorplan-prop-door { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.01em; }
 .floorplan-prop-delete:hover { background: var(--color-error); border-color: var(--color-error); }
 
-.floorplan-svg {
+.floorplan-svg,
+.floorplan-3d-svg {
   width: 100%;
   height: 100%;
   min-height: 360px;
@@ -326,6 +381,55 @@
   display: block;
   cursor: crosshair;
   touch-action: none;
+}
+
+.floorplan-3d-hud {
+  position: absolute;
+  left: 22px;
+  bottom: 22px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
+}
+.floorplan-3d-hud-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: #1e293b;
+  color: #e2e8f0;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.floorplan-3d-hud-btn:hover { background: #2563eb; border-color: var(--color-primary); }
+.floorplan-3d-readout {
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.floorplan-underlay-layer {
+  pointer-events: none;
+}
+.floorplan-underlay {
+  pointer-events: none !important;
+}
+.floorplan-room.floorplan-underlay {
+  stroke-dasharray: 4 4;
 }
 
 /* ---------- Floating zoom toolbar (row 18) ---------- */
@@ -1083,9 +1187,11 @@
   .floorplan-floating-hud,
   .floorplan-prop-toolbar,
   .floorplan-zoom-toolbar,
+  .floorplan-3d-hud,
   .floorplan-snap-hud,
   .floorplan-snap-pill,
   .floorplan-grid-pill,
+  .floorplan-sqft-toggle,
   .floorplan-clear-guard-btn,
   .floorplan-clear-popover,
   .floorplan-mobile-dock,
@@ -1114,10 +1220,11 @@
   border-radius: 999px;
   background: transparent;
   color: var(--color-text);
-  padding: 7px 12px;
-  font-size: 0.76rem;
+  padding: 6px 9px;
+  font-size: 0.72rem;
   font-weight: 800;
   cursor: pointer;
+  white-space: nowrap;
 }
 .floorplan-view-btn.active { background: var(--color-primary); color: #fff; }
 .floorplan-export-wrap { position: relative; display: inline-flex; align-items: stretch; }
@@ -1188,6 +1295,7 @@
 }
 .floorplan-snap-pill,
 .floorplan-grid-pill,
+.floorplan-sqft-toggle,
 .floorplan-clear-guard-btn {
   border: 1px solid rgba(30, 41, 59, 0.28);
   background: rgba(255,255,255,0.86);
@@ -1198,6 +1306,60 @@
   font-weight: 800;
   cursor: pointer;
   backdrop-filter: blur(8px);
+}
+.floorplan-sqft-toggle.active {
+  background: #eff6ff;
+  border-color: var(--tint-blue-text);
+  color: #1e3a8a;
+}
+.floorplan-insp-area {
+  flex: 1 1 auto;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #1d4ed8;
+  text-align: right;
+}
+.floorplan-room-sqft-toggle {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 7px 10px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.floorplan-room-sqft-toggle.active {
+  background: #eff6ff;
+  border-color: var(--tint-blue-text);
+  color: #1e3a8a;
+}
+.floorplan-group-members {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-border);
+}
+.floorplan-group-members-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.floorplan-group-member-btn {
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 4px 9px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.floorplan-group-member-btn:hover {
+  background: #eff6ff;
+  border-color: var(--tint-blue-text);
+  color: #1e3a8a;
 }
 .floorplan-clear-guard-btn { color: var(--color-error); border-color: rgba(220, 38, 38, 0.35); }
 .floorplan-clear-guard-btn:hover { background: #fee2e2; }
@@ -1383,5 +1545,7 @@
   .floorplan-mobile-overflow-open .floorplan-topbar-right .floorplan-secondary-btn,
   .floorplan-mobile-overflow-open .floorplan-topbar-right .floorplan-export-wrap { display: inline-flex; }
   .floorplan-snap-hud { right: 10px; bottom: 104px; }
+  .floorplan-3d-hud { left: 10px; bottom: 54px; max-width: calc(100% - 20px); flex-wrap: wrap; }
+  .floorplan-3d-readout { display: none; }
 }
 .floorplan-floating-hud { pointer-events: none; }
