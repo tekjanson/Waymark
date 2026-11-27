@@ -8,6 +8,17 @@ import { el, generateText, analyzeImageWithAI, generateImage, showToast, copyToC
 import { UNITS_PER_FOOT } from './symbols.js';
 import { DEFAULT_WALL_HEIGHT_FT, getWallHeightFt, getFloorElevationFt, getOpeningDimensionsFt } from './view3d.js';
 import { getItemElevationFt, defaultMountForSymbol, getRoomCeilingHeightFt, vectorToCardinal } from './bim-link.js';
+import {
+  MIN_ROOM_W,
+  MIN_ROOM_H,
+  isPolygonRoom,
+  roomToPoints,
+  pointsBounds,
+  polygonAreaSqFt,
+  pointInPolygon,
+  roomEdges,
+  roomLabelPoint,
+} from './room-geom.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -59,13 +70,18 @@ function fallbackSpec() {
 function roomSummary(items) {
   return items
     .filter(item => item.kind === 'room')
-    .map((room, idx) => ({
-      name: room.label || `Room ${idx + 1}`,
-      x: room.x,
-      y: room.y,
-      width: room.width,
-      height: room.height,
-    }));
+    .map((room, idx) => {
+      const b = pointsBounds(roomToPoints(room));
+      return {
+        name: room.label || `Room ${idx + 1}`,
+        x: b.left,
+        y: b.top,
+        width: b.width,
+        height: b.height,
+        areaSqFt: Math.round(polygonAreaSqFt(room, UNITS_PER_FOOT)),
+        ...(isPolygonRoom(room) ? { points: room.points } : {}),
+      };
+    });
 }
 
 async function generateRenderSpec(items) {
@@ -118,8 +134,35 @@ function renderConceptSvg(container, items, spec) {
 
   rooms.forEach((room, idx) => {
     const color = styleRooms[idx]?.color || palette[idx % palette.length];
-    const x = 60 + (((room.x || 20) - 20) / 920) * 760;
-    const y = 40 + (((room.y || 20) - 20) / 560) * 320;
+    const mapX = vx => 60 + (((vx || 20) - 20) / 920) * 760;
+    const mapY = vy => 40 + (((vy || 20) - 20) / 560) * 320;
+    const lp = roomLabelPoint(room);
+
+    if (isPolygonRoom(room)) {
+      const polyPts = roomToPoints(room).map(p => `${mapX(p.x)},${mapY(p.y)}`).join(' ');
+      svg.append(
+        svgEl('polygon', {
+          points: polyPts,
+          fill: color,
+          stroke: '#334155',
+          'stroke-width': 2,
+          'stroke-linejoin': 'round',
+          filter: 'url(#wm-ai-shadow)',
+        }),
+        svgEl('text', {
+          x: mapX(lp.x),
+          y: mapY(lp.y) + 4,
+          'text-anchor': 'middle',
+          'font-size': 12,
+          'font-weight': 700,
+          fill: '#0f172a',
+        }, [room.label || styleRooms[idx]?.name || `Room ${idx + 1}`]),
+      );
+      return;
+    }
+
+    const x = mapX(room.x);
+    const y = mapY(room.y);
     const width = Math.max(42, ((room.width || 100) / 920) * 760);
     const height = Math.max(34, ((room.height || 80) / 560) * 320);
 
@@ -180,15 +223,25 @@ const OBJECT_HEIGHTS = {
 
 function roomBoxAt(items, x, y) {
   const rooms = items.filter(i => ((i.kind || '') === 'room') || /room/i.test(String(i.type || '')));
-  const toBox = (r) => ({ x: r.x, y: r.y, w: Math.max(40, r.width || 120), h: Math.max(34, r.height || 80), label: r.label });
+  const toBox = (r) => {
+    const b = pointsBounds(roomToPoints(r));
+    return {
+      x: b.left,
+      y: b.top,
+      w: Math.max(MIN_ROOM_W, b.width || 120),
+      h: Math.max(MIN_ROOM_H, b.height || 80),
+      label: r.label,
+      room: r,
+    };
+  };
   for (const r of rooms) {
-    const b = toBox(r);
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
+    if (pointInPolygon(x, y, roomToPoints(r))) return toBox(r);
   }
   let best = null;
   rooms.forEach((r) => {
     const b = toBox(r);
-    const d = Math.hypot((b.x + b.w / 2) - x, (b.y + b.h / 2) - y);
+    const lp = roomLabelPoint(r);
+    const d = Math.hypot(lp.x - x, lp.y - y);
     if (!best || d < best.d) best = { b, d };
   });
   return best ? best.b : null;
@@ -278,12 +331,14 @@ export function renderPerspectiveView(host, items, camera, options = {}) {
 
   // Room/wall segments as depth-sorted quads. Prefer authored walls so
   // bumpouts, custom wall heights, and floor elevations render accurately.
-  const corners = [
-    { x: room.x, y: room.y },
-    { x: room.x + room.w, y: room.y },
-    { x: room.x + room.w, y: room.y + room.h },
-    { x: room.x, y: room.y + room.h },
-  ];
+  const fallbackEdges = room.room
+    ? roomEdges(room.room)
+    : [
+        { x1: room.x, y1: room.y, x2: room.x + room.w, y2: room.y },
+        { x1: room.x + room.w, y1: room.y, x2: room.x + room.w, y2: room.y + room.h },
+        { x1: room.x + room.w, y1: room.y + room.h, x2: room.x, y2: room.y + room.h },
+        { x1: room.x, y1: room.y + room.h, x2: room.x, y2: room.y },
+      ];
   const wallQuads = [];
   const sourceWalls = planWalls.length > 0
     ? planWalls.map((e) => {
@@ -291,7 +346,7 @@ export function renderPerspectiveView(host, items, camera, options = {}) {
       const z1 = z0 + getWallHeightFt(e.wall, defaultWallHeight) * UNITS_PER_FOOT;
       return [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }, z0, z1];
     })
-    : corners.map((p, i) => [p, corners[(i + 1) % corners.length], camBaseZ, camBaseZ + defaultWallHeight * UNITS_PER_FOOT]);
+    : fallbackEdges.map(e => [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }, camBaseZ, camBaseZ + defaultWallHeight * UNITS_PER_FOOT]);
   sourceWalls.forEach(([p1, p2, z0, z1]) => {
     const clipped = clipNear(toCam(p1.x, p1.y), toCam(p2.x, p2.y));
     if (!clipped) return;
@@ -476,7 +531,12 @@ function buildCameraMap(items, camera, onChange) {
     svg.innerHTML = '';
     svg.append(svgEl('rect', { x: 0, y: 0, width: mapW, height: mapH, fill: '#f8fafc', stroke: '#cbd5e1' }));
     items.filter(i => (i.kind === 'room') || /room/i.test(String(i.type || ''))).forEach((r) => {
-      svg.append(svgEl('rect', { x: r.x * scale, y: r.y * scale, width: Math.max(40, r.width || 120) * scale, height: Math.max(34, r.height || 80) * scale, fill: '#dbeafe', stroke: '#60a5fa', 'stroke-width': 1 }));
+      if (isPolygonRoom(r)) {
+        const pts = roomToPoints(r).map(p => `${p.x * scale},${p.y * scale}`).join(' ');
+        svg.append(svgEl('polygon', { points: pts, fill: '#dbeafe', stroke: '#60a5fa', 'stroke-width': 1, 'stroke-linejoin': 'round' }));
+      } else {
+        svg.append(svgEl('rect', { x: r.x * scale, y: r.y * scale, width: Math.max(MIN_ROOM_W, r.width || 120) * scale, height: Math.max(MIN_ROOM_H, r.height || 80) * scale, fill: '#dbeafe', stroke: '#60a5fa', 'stroke-width': 1 }));
+      }
     });
     items.filter(i => i.kind === 'wall' || /wall/i.test(String(i.type || ''))).forEach((wl) => {
       const e = wallEndpoints(wl);
@@ -559,8 +619,9 @@ export function openFloorplanAiRenderModal({
   const firstRoom = floorItems.find(i => (i.kind === 'room') || /room/i.test(String(i.type || '')))
     || (items || []).find(i => (i.kind === 'room') || /room/i.test(String(i.type || '')));
   const hasGeometry = Boolean(firstRoom || (items || []).some(i => i.kind === 'wall' || /wall/i.test(String(i.type || ''))));
-  const camera = firstRoom
-    ? { x: firstRoom.x + Math.max(40, firstRoom.width || 120) / 2, y: firstRoom.y + Math.max(34, firstRoom.height || 80) / 2, heading: 0, fov: 72, floor: currentFloor }
+  const firstCenter = firstRoom ? roomLabelPoint(firstRoom) : null;
+  const camera = firstCenter
+    ? { x: firstCenter.x, y: firstCenter.y, heading: 0, fov: 72, floor: currentFloor }
     : { x: 480, y: 310, heading: 0, fov: 72, floor: currentFloor };
   const viewOpts = { currentFloor, floorElevations, defaultWallHeight, northAngle };
 
@@ -623,10 +684,12 @@ export function openFloorplanAiRenderModal({
   const renderView = () => {
     renderPerspectiveView(renderHost, items || [], camera, { ...viewOpts, onObjectClick: showObjectDetails });
     details.innerHTML = '';
-    const facing = options.northAngle !== undefined
-      ? vectorToCardinal(Math.cos(hd), Math.sin(hd), options.northAngle).label
+    const hdRad = ((camera.heading || 0) * Math.PI) / 180;
+    const facing = northAngle !== undefined
+      ? vectorToCardinal(Math.cos(hdRad), Math.sin(hdRad), northAngle).label
       : null;
-    const roomCeilFt = room ? getRoomCeilingHeightFt(room, defaultWallHeight) : defaultWallHeight;
+    const activeRoom = roomBoxAt(items || [], camera.x, camera.y);
+    const roomCeilFt = activeRoom?.room ? getRoomCeilingHeightFt(activeRoom.room, defaultWallHeight) : defaultWallHeight;
     details.append(
       el('h4', {}, ['Viewpoint 3D']),
       el('p', {}, [

@@ -1703,9 +1703,13 @@ await injectError(page, 'sheets');  // sets window.__WAYMARK_MOCK_ERROR = 'sheet
 ### 7.9 Running Tests
 The Playwright config lives at `tests/playwright.config.js`, **not** at the project root. A root-level `playwright.config.js` re-exports the real config with a corrected `testDir`. Both methods work:
 ```bash
-npm test                         # ✅ recommended — uses --config tests/playwright.config.js
+npm test                         # ✅ recommended — auto-routes to Pocket Cloud distributed E2E when in Pocket Cloud AGY, else local Playwright
+npm run test:local               # ✅ forces local Playwright (--config tests/playwright.config.js)
+npm run test:e2e                 # ✅ E2E specs only (Pocket Cloud distributed when in Pocket Cloud AGY)
+npm run test:changed             # ✅ impacted specs only (routes through scripts/run-tests.js)
 npx playwright test              # ✅ works — uses root playwright.config.js redirect
 ```
+When invoked from **Pocket Cloud AGY**, `npm test`, `npm run test:e2e`, and `npm run test:changed` automatically route through `scripts/run-tests.js` to the Pocket Cloud distributed runner (`big-flexyboy-ubuntu` + Android phones). Set `WAYMARK_E2E_LOCAL_ONLY=1` or use `npm run test:local` / `npm run test:e2e:local` (or pass `--headed`/`--debug`/`--ui`) for local-only execution.
 **Common failure mode:** If all tests fail with `Protocol error (Page.navigate): Cannot navigate to invalid URL` at `page.goto('/')`, it means `baseURL` is `undefined` — Playwright cannot find the config. Causes:
 - Running from a subdirectory where neither config file is found.
 - A deleted or corrupted root `playwright.config.js`.

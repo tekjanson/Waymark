@@ -67,7 +67,7 @@ Record your findings. Classify each as:
 
 ## 3. E2E TESTS
 
-Run the full Playwright suite on the current branch:
+Run the full Playwright suite on the current branch (from Pocket Cloud AGY, `npm test` automatically distributes specs across `big-flexyboy-ubuntu` + Android phones; use `npm run test:local` or `WAYMARK_E2E_LOCAL_ONLY=1` for local-only runs):
 
 ```bash
 npm test 2>&1 | tail -40

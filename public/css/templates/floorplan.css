@@ -540,6 +540,72 @@
 }
 .floorplan-line-finish-btn:hover { filter: brightness(1.08); }
 
+/* ---------- Polygon room toolbar ---------- */
+.floorplan-room-poly-toolbar {
+  position: absolute;
+  left: 22px;
+  top: 22px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
+  flex-wrap: wrap;
+  max-width: calc(100% - 44px);
+}
+.floorplan-room-poly-status {
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.floorplan-room-poly-finish {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #1d4ed8;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+.floorplan-room-poly-finish:disabled { opacity: 0.45; cursor: not-allowed; }
+.floorplan-room-poly-undo,
+.floorplan-room-poly-cancel {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-weight: 700;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+.floorplan-room-poly-undo:disabled { opacity: 0.45; cursor: not-allowed; }
+.floorplan-insp-merge-rooms,
+.floorplan-insp-edit-corners {
+  background: #eff6ff !important;
+  border-color: #93c5fd !important;
+  color: #1d4ed8 !important;
+}
+.floorplan-insp-merge-rooms:hover,
+.floorplan-insp-edit-corners:hover { background: #dbeafe !important; }
+.floorplan-prop-merge-rooms {
+  background: #1e3a8a;
+  border-color: #3b82f6;
+  color: #eff6ff;
+}
+.floorplan-room-poly-hint {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+  line-height: 1.3;
+}
+
 /* ---------- Properties inspector (rows 17, 21, 22, 24, 26, 28) ---------- */
 .floorplan-inspector {
   position: absolute;

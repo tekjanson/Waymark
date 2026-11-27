@@ -16,6 +16,15 @@ import {
   defaultMountForSymbol,
   resolveContainingRoom,
 } from './bim-link.js';
+import {
+  MIN_ROOM_W,
+  MIN_ROOM_H,
+  isPolygonRoom,
+  roomToPoints,
+  pointsBounds,
+  polygonAreaSqFt,
+  roomLabelPoint,
+} from './room-geom.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -399,19 +408,17 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
       const kind = item.kind || classify(item);
 
       if (kind === 'room') {
-        const w = Math.max(60, item.width || 120);
-        const h = Math.max(40, item.height || 80);
+        const pts = roomToPoints(item);
+        const bBox = pointsBounds(pts);
+        const w = Math.max(MIN_ROOM_W, bBox.width || 120);
+        const h = Math.max(MIN_ROOM_H, bBox.height || 80);
         const ceilingHFt = getRoomCeilingHeightFt(item, defaultWallH);
         const ceilingStyle = getRoomCeilingStyle(item);
-        const corners = [
-          projectWith(b, item.x, item.y, z0),
-          projectWith(b, item.x + w, item.y, z0),
-          projectWith(b, item.x + w, item.y + h, z0),
-          projectWith(b, item.x, item.y + h, z0),
-        ];
+        const corners = pts.map(pt => projectWith(b, pt.x, pt.y, z0));
         if (corners.some(c => !c)) return;
-        const depth = (corners.reduce((s, p) => s + p.depth, 0) / 4) + 12;
-        const center = projectWith(b, item.x + w / 2, item.y + h / 2, z0 + 1);
+        const depth = (corners.reduce((s, p) => s + p.depth, 0) / corners.length) + 12;
+        const lp = roomLabelPoint(item);
+        const center = projectWith(b, lp.x, lp.y, z0 + 1);
         primitives.push({
           depth,
           draw(parent) {
@@ -434,7 +441,7 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
               stroke: isSelected ? '#2563eb' : (isLower ? '#94a3b8' : '#60a5fa'),
               'stroke-width': isSelected ? '2' : '1.4',
             }));
-            const sqft = Math.round((w / UNITS_PER_FOOT) * (h / UNITS_PER_FOOT));
+            const sqft = Math.round(polygonAreaSqFt(item, UNITS_PER_FOOT));
             const showSqft = state.showRoomSqft !== false && item.showSqft !== false;
             const hasLabel = Boolean(item.label && !/^(room|space)$/i.test(String(item.label).trim()));
             if (center && hasLabel) {
@@ -467,29 +474,24 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
         if (state.showCeilings && isCurrent) {
           const ceilZ = z0 + ceilingHFt * UNITS_PER_FOOT;
           const isVaulted = ceilingStyle === 'vaulted' || ceilingStyle === 'cathedral';
-          const ceilCorners = [
-            projectWith(b, item.x, item.y, ceilZ),
-            projectWith(b, item.x + w, item.y, ceilZ),
-            projectWith(b, item.x + w, item.y + h, ceilZ),
-            projectWith(b, item.x, item.y + h, ceilZ),
-          ];
-          const cCenter = projectWith(b, item.x + w / 2, item.y + h / 2, ceilZ + (isVaulted ? 18 : 2));
+          const ceilCorners = pts.map(pt => projectWith(b, pt.x, pt.y, ceilZ));
+          const cCenter = projectWith(b, lp.x, lp.y, ceilZ + (isVaulted && !isPolygonRoom(item) ? 18 : 2));
           if (ceilCorners.every(Boolean)) {
-            const cDepth = (ceilCorners.reduce((s, p) => s + p.depth, 0) / 4) - 8;
+            const cDepth = (ceilCorners.reduce((s, p) => s + p.depth, 0) / ceilCorners.length) - 8;
             let slopeA = null;
             let slopeB = null;
-            if (isVaulted) {
+            if (isVaulted && !isPolygonRoom(item)) {
               const ridgeZ = ceilZ + 2.5 * UNITS_PER_FOOT;
               if (w >= h) {
-                const rL = projectWith(b, item.x, item.y + h / 2, ridgeZ);
-                const rR = projectWith(b, item.x + w, item.y + h / 2, ridgeZ);
+                const rL = projectWith(b, bBox.left, bBox.top + h / 2, ridgeZ);
+                const rR = projectWith(b, bBox.left + w, bBox.top + h / 2, ridgeZ);
                 if (rL && rR) {
                   slopeA = [ceilCorners[0], ceilCorners[1], rR, rL];
                   slopeB = [ceilCorners[3], ceilCorners[2], rR, rL];
                 }
               } else {
-                const rT = projectWith(b, item.x + w / 2, item.y, ridgeZ);
-                const rB = projectWith(b, item.x + w / 2, item.y + h, ridgeZ);
+                const rT = projectWith(b, bBox.left + w / 2, bBox.top, ridgeZ);
+                const rB = projectWith(b, bBox.left + w / 2, bBox.top + h, ridgeZ);
                 if (rT && rB) {
                   slopeA = [ceilCorners[0], ceilCorners[3], rB, rT];
                   slopeB = [ceilCorners[1], ceilCorners[2], rB, rT];
@@ -888,15 +890,16 @@ export function createFloorplan3dController({ svg, getState, callbacks }) {
 
     if (event.button !== 0) return;
 
-    if (tool === 'wall' || tool === 'wall-rect' || tool === 'room') {
+    if (tool === 'wall' || tool === 'wall-rect' || tool === 'room' || tool === 'room-poly') {
       event.preventDefault();
       const activeFloor = Math.max(1, Number(state.currentFloor) || 1);
       const planeZ = getFloorElevationFt(activeFloor, state.floorElevations) * UNITS_PER_FOOT;
       const pt = clientToSvg(event.clientX, event.clientY);
       const hit = unprojectToPlane(pt.x, pt.y, planeZ);
       if (!hit) return;
-      const snapped = callbacks.snapPoint ? callbacks.snapPoint({ x: hit.x, y: hit.y }, tool) : { x: hit.x, y: hit.y };
-      drawPreview = { kind: tool, start: snapped, end: snapped, planeZ };
+      const kind = tool === 'room-poly' ? 'room' : tool;
+      const snapped = callbacks.snapPoint ? callbacks.snapPoint({ x: hit.x, y: hit.y }, kind) : { x: hit.x, y: hit.y };
+      drawPreview = { kind, start: snapped, end: snapped, planeZ };
       svg.setPointerCapture?.(event.pointerId);
       render();
       return;

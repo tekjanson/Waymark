@@ -217,8 +217,7 @@ function main() {
 
   if (args.listOnly || args.dryRun) process.exit(0);
 
-  const commandArgs = ['playwright', 'test', '--config', 'tests/playwright.config.js', ...selectedSpecs];
-  const result = spawnSync('npx', commandArgs, {
+  const result = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'run-tests.js'), ...selectedSpecs], {
     cwd: ROOT,
     stdio: 'inherit',
     env: { ...process.env, WAYMARK_LOCAL: process.env.WAYMARK_LOCAL || 'true' },

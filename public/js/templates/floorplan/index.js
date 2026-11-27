@@ -58,6 +58,22 @@ import {
   fetchClusterBimContext,
   syncFloorplanToCluster,
 } from './bim-link.js';
+import {
+  MIN_ROOM_W,
+  MIN_ROOM_H,
+  isPolygonRoom,
+  roomToPoints,
+  pointsBounds,
+  syncRoomBoundsFromPoints,
+  ensureWindingCW,
+  polygonAreaSqFt,
+  pointInPolygon,
+  simplifyPolygon,
+  roomEdges,
+  roomLabelPoint,
+  mergeRoomPolygons,
+  isWallOnRemovedMergeSeam,
+} from './room-geom.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FLOORPLAN_STATE_TAB = 'Waymark Floor Plan';
 const FLOORPLAN_STATE_HEADER = 'Waymark Floor Plan State v1';
@@ -158,6 +174,7 @@ const TOOL_HINTS = {
   wall: 'Wall: drag or tap to draw with snap-to-grid and auto-connect anchors.',
   'wall-rect': 'Rectangle Walls: drag a box to create wall loops. Toggle corners on/off.',
   room: 'Room: drag or tap to draw bounds, snapped cleanly to nearby geometry.',
+  'room-poly': 'Room Shape: click corners to trace an L-shape or custom room. Click start, double-click, or press Enter to close. Shift locks 45°/90°. Backspace undoes corner, Esc cancels.',
   line: 'Line: click to add points. Click the start to close, or double-click / Enter / Finish Line for an open line. Esc cancels.',
   circle: 'Circle: press and drag from the centre outward to set the radius. Release to place.',
   trim: 'Trim: click an overhanging wall/line end to cut it back to the nearest intersection.',
@@ -675,8 +692,8 @@ const definition = {
             el('div', { className: 'floorplan-export-menu hidden' }, [
               el('button', { className: 'floorplan-export-jpeg', type: 'button', on: { click: () => exportHighResJpeg() } }, ['High-res JPEG (2x)']),
               el('button', { className: 'floorplan-export-pdf', type: 'button', on: { click: () => exportPdfReport() } }, ['Project PDF report']),
-              el('button', { className: 'floorplan-export-3d-jpeg', type: 'button', on: { pointerdown: () => export3dJpeg(), click: () => export3dJpeg() } }, ['3D Render JPEG']),
-              el('button', { className: 'floorplan-export-3d-pdf', type: 'button', on: { pointerdown: () => export3dPdf(), click: () => export3dPdf() } }, ['3D Render PDF']),
+              el('button', { className: 'floorplan-export-3d-jpeg', type: 'button', on: { click: () => export3dJpeg() } }, ['3D Render JPEG']),
+              el('button', { className: 'floorplan-export-3d-pdf', type: 'button', on: { click: () => export3dPdf() } }, ['3D Render PDF']),
               el('button', { className: 'floorplan-export-bim-json', type: 'button', on: { click: () => exportBimSeedJson() } }, ['Export BIM + KG Seed (JSON)']),
             ]),
           ]),
@@ -692,6 +709,7 @@ const definition = {
             toolButton('wall', '▭', 'Wall'),
             toolButton('wall-rect', '▦', 'Wall Box'),
             toolButton('room', '▢', 'Room'),
+            toolButton('room-poly', '⬠', 'Room Shape'),
             toolButton('line', '╱', 'Line'),
             toolButton('circle', '◯', 'Circle'),
             toolButton('measure', '📏', 'Measure'),
@@ -754,6 +772,7 @@ const definition = {
               el('button', { className: 'floorplan-prop-btn floorplan-prop-flip-v', type: 'button', title: 'Flip vertical (Shift+F)', on: { click: () => flipSelection('v') } }, ['⤊']),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-door floorplan-prop-hinge hidden', type: 'button', title: 'Flip door hinge side', on: { click: () => toggleDoorSwing('side') } }, ['Hinge']),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-door floorplan-prop-swing hidden', type: 'button', title: 'Flip door swing direction', on: { click: () => toggleDoorSwing('dir') } }, ['Swing']),
+              el('button', { className: 'floorplan-prop-btn floorplan-prop-merge-rooms hidden', type: 'button', title: 'Merge selected touching or overlapping rooms', on: { click: () => mergeSelectedRooms() } }, ['⊞ Merge']),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-label-btn hidden', type: 'button', title: 'Edit label for selected room or asset', on: { click: () => focusInspectorField('label') } }, ['🏷 Label']),
               el('span', { className: 'floorplan-prop-divider' }, []),
               el('button', { className: 'floorplan-prop-btn floorplan-prop-duplicate', type: 'button', title: 'Duplicate (Ctrl+D)', on: { click: () => duplicateSelection() } }, ['⧉']),
@@ -855,6 +874,13 @@ const definition = {
               strokeWidthInput(DEFAULT_LINE_STYLE.strokeWidth, (v) => { state.lineStyle.strokeWidth = v; }),
               strokeColorControl(DEFAULT_LINE_STYLE.strokeColor, (v) => { state.lineStyle.strokeColor = v; }),
               el('button', { className: 'floorplan-line-finish-btn', type: 'button', title: 'Finish the current line as an open path (Enter)', on: { click: () => finalizeLine(false) } }, ['Finish Line']),
+            ]),
+            /* ---------- Polygon room drawing toolbar ---------- */
+            el('div', { className: 'floorplan-room-poly-toolbar hidden', role: 'toolbar', 'aria-label': 'Room shape controls' }, [
+              el('span', { className: 'floorplan-room-poly-status' }, ['Click corners to draw room']),
+              el('button', { className: 'floorplan-room-poly-undo', type: 'button', title: 'Remove last corner (Backspace)', disabled: true, on: { click: () => undoRoomPolyPoint() } }, ['Undo Corner']),
+              el('button', { className: 'floorplan-room-poly-finish', type: 'button', title: 'Close and create room (Enter)', disabled: true, on: { click: () => finalizeRoomPoly() } }, ['Finish Room']),
+              el('button', { className: 'floorplan-room-poly-cancel', type: 'button', title: 'Cancel room shape (Esc)', on: { click: () => cancelRoomPolyDraft() } }, ['Cancel']),
             ]),
             /* ---------- Selection properties inspector (rows 17, 21, 22, 24, 26, 28) ---------- */
             el('div', { className: 'floorplan-inspector hidden', role: 'region', 'aria-label': 'Selection properties' }, []),
@@ -978,6 +1004,8 @@ const definition = {
       },
       customLayers: [],
       preview: null,
+      roomPolyDraft: null,
+      roomPolyCursor: null,
       lineDraft: null,
       lineCursor: null,
       lineStyle: { ...DEFAULT_LINE_STYLE },
@@ -988,6 +1016,8 @@ const definition = {
       dragIds: [],
       dragOrigins: null,
       dragSnap: null,
+      dragMoved: false,
+      dragUndoPending: false,
       marquee: null,
       resizeDrag: null,
       selectedId: null,
@@ -1129,6 +1159,7 @@ const definition = {
           if (!item || !isItemHitTestable(item)) return;
           pushUndoCheckpoint();
           state.items = state.items.filter(it => String(it.id) !== String(id));
+          cleanupAfterItemRemoval(new Set([String(id)]));
           state.selectedIds.delete(String(id));
           if (state.selectedId === String(id)) {
             state.selectedId = state.selectedIds.size === 1 ? [...state.selectedIds][0] : null;
@@ -1656,12 +1687,7 @@ const definition = {
           anchors.push({ x: edge.x2, y: edge.y2 });
         }
         if (kind === 'room') {
-          const width = Math.max(40, item.width || 120);
-          const height = Math.max(34, item.height || 80);
-          anchors.push({ x: item.x, y: item.y });
-          anchors.push({ x: item.x + width, y: item.y });
-          anchors.push({ x: item.x, y: item.y + height });
-          anchors.push({ x: item.x + width, y: item.y + height });
+          roomToPoints(item).forEach(pt => anchors.push({ x: pt.x, y: pt.y }));
         }
       });
       return anchors;
@@ -1674,10 +1700,10 @@ const definition = {
         if (!isFloorOrUnderlaySnap(item)) return;
         const kind = item.kind || classifyItem(item);
         if (kind === 'room') {
-          const width = Math.max(40, item.width || 120);
-          const height = Math.max(34, item.height || 80);
-          x.push(item.x, item.x + width);
-          y.push(item.y, item.y + height);
+          roomToPoints(item).forEach((pt) => {
+            x.push(pt.x);
+            y.push(pt.y);
+          });
         }
         if (kind === 'wall') {
           const edge = getWallEndpoints(item);
@@ -1719,11 +1745,13 @@ const definition = {
     }
 
     function snapPointForTool(point, tool, options = {}) {
-      const base = snapToGrid(point, 10);
+      const step = currentSnapUnits();
+      if (!step) return { x: point.x, y: point.y };
+      const base = snapToGrid(point, step);
       if (tool === 'wall' || tool === 'wall-rect' || tool === 'line' || tool === 'measure') {
         return snapPointToAnchors(base, getSnapAnchorPoints(options.skipWallId), 16);
       }
-      if (tool === 'room') {
+      if (tool === 'room' || tool === 'room-poly') {
         return snapPointToAxes(base, 14);
       }
       return base;
@@ -1865,20 +1893,7 @@ const definition = {
       let added = 0;
       pushUndoCheckpoint();
       rooms.forEach((room) => {
-        const width = Math.max(40, room.width || 120);
-        const height = Math.max(34, room.height || 80);
-        const left = room.x;
-        const top = room.y;
-        const right = left + width;
-        const bottom = top + height;
-        const segments = [
-          { x1: left, y1: top, x2: right, y2: top },
-          { x1: right, y1: top, x2: right, y2: bottom },
-          { x1: right, y1: bottom, x2: left, y2: bottom },
-          { x1: left, y1: bottom, x2: left, y2: top },
-        ];
-
-        segments.forEach((segment) => {
+        roomEdges(room).forEach((segment) => {
           if (hasWallWithEndpoints(segment)) return;
           const wall = registerNewItem(createItem('wall', { x: segment.x1, y: segment.y1 }, { x: segment.x2, y: segment.y2 }));
           state.items.push(wall);
@@ -1960,6 +1975,25 @@ const definition = {
       const canvas = document.createElement('canvas');
       canvas.width = 1920;
       canvas.height = 1240;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      const svgMarkup = new XMLSerializer().serializeToString(svg);
+      const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+      const img = new Image();
+      img.onload = () => {
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        }
+        try {
+          board.dataset.lastExportUrl = canvas.toDataURL('image/jpeg', 0.92);
+        } catch {}
+      };
+      img.src = svgUrl;
       markDownloaded('jpeg-2x');
       return canvas.toDataURL('image/jpeg', 0.92);
     }
@@ -1999,13 +2033,6 @@ const definition = {
     function export3dPdf() {
       return rememberExport('3d-pdf', 'data:application/pdf;charset=utf-8,Waymark%203D%20Render');
     }
-
-    board.addEventListener('click', (event) => {
-      const target = event.target && event.target.closest ? event.target.closest('.floorplan-export-3d-jpeg, .floorplan-export-3d-pdf') : null;
-      if (!target) return;
-      if (target.classList.contains('floorplan-export-3d-jpeg')) export3dJpeg();
-      else export3dPdf();
-    });
 
     function toggleMobileOverflow() {
       board.classList.toggle('floorplan-mobile-overflow-open');
@@ -2078,9 +2105,7 @@ const definition = {
               const ch = getRoomCeilingHeightFt(rm, state.defaultWallHeight);
               const cStyle = getRoomCeilingStyle(rm);
               const facings = roomCardinalFacings(rm, floorRooms, north);
-              const wFt = round2(Math.max(60, rm.width || 120) / UNITS_PER_FOOT);
-              const hFt = round2(Math.max(40, rm.height || 80) / UNITS_PER_FOOT);
-              const sqft = Math.round(wFt * hFt);
+              const sqft = Math.round(polygonAreaSqFt(rm, UNITS_PER_FOOT));
               let labelUndo = false;
               const nameInput = el('input', {
                 className: 'floorplan-bim-room-name',
@@ -2258,16 +2283,24 @@ const definition = {
     const GRID_VALUES = [40, 20, 10];
     function currentSnapUnits() { return SNAP_VALUES[state.snapIndex] ?? 10; }
     function currentGridUnits() { return GRID_VALUES[state.gridIndex] ?? 40; }
+    function syncScaleStatusText() {
+      const statusEl = board.querySelector('.floorplan-scale-status');
+      if (statusEl) {
+        statusEl.textContent = `Snap: ${SNAP_LABELS[state.snapIndex]} · Grid: ${formatFeet(currentGridUnits())}`;
+      }
+    }
     function cycleSnapUnit() {
       state.snapIndex = (state.snapIndex + 1) % SNAP_VALUES.length;
       const pill = board.querySelector('.floorplan-snap-pill');
       if (pill) pill.textContent = `Snap: ${SNAP_LABELS[state.snapIndex]}`;
+      syncScaleStatusText();
       setFeedback(`Snap ${SNAP_LABELS[state.snapIndex]}`);
     }
     function cycleGridUnit() {
       state.gridIndex = (state.gridIndex + 1) % GRID_VALUES.length;
       const pill = board.querySelector('.floorplan-grid-pill');
       if (pill) pill.textContent = `Grid: ${formatFeet(currentGridUnits())}`;
+      syncScaleStatusText();
       renderDynamicGrid();
     }
 
@@ -2296,7 +2329,7 @@ const definition = {
       host.innerHTML = '';
       const symbols = state.items.filter(item => ['fixture', 'electrical', 'plumbing'].includes(item.kind || classifyItem(item)));
       const sqft = state.items.filter(item => (item.kind || classifyItem(item)) === 'room')
-        .reduce((sum, room) => sum + ((Math.max(0, room.width || 0) / UNITS_PER_FOOT) * (Math.max(0, room.height || 0) / UNITS_PER_FOOT)), 0);
+        .reduce((sum, room) => sum + polygonAreaSqFt(room, UNITS_PER_FOOT), 0);
       host.append(el('div', { className: 'floorplan-bom-row floorplan-bom-head' }, [el('span', {}, ['Item']), el('span', {}, ['Qty'])]));
       host.append(el('div', { className: 'floorplan-bom-row' }, [el('span', {}, ['Room square feet']), el('span', {}, [String(Math.round(sqft))])]));
       const counts = new Map();
@@ -2309,10 +2342,13 @@ const definition = {
       if (state.tool === 'line' && nextTool !== 'line' && state.lineDraft) {
         cancelLineDraft();
       }
+      if (state.tool === 'room-poly' && nextTool !== 'room-poly' && state.roomPolyDraft) {
+        cancelRoomPolyDraft();
+      }
       state.tool = nextTool;
       const tools = board.querySelectorAll('.floorplan-tool-button[data-tool]');
       tools.forEach((button) => {
-        const active = button.dataset.tool === nextTool && ['wall','select','erase','line','room','wall-rect','circle','measure','door','window','stairs','symbol','trim'].includes(nextTool);
+        const active = button.dataset.tool === nextTool && ['wall','select','erase','line','room','room-poly','wall-rect','circle','measure','door','window','stairs','symbol','trim'].includes(nextTool);
         button.classList.toggle('active', active);
         button.setAttribute('aria-pressed', active ? 'true' : 'false');
       });
@@ -2323,6 +2359,11 @@ const definition = {
       // Line/shape style toolbar is visible while a stroke-drawing tool is active (row 24).
       const lineToolbar = board.querySelector('.floorplan-line-toolbar');
       if (lineToolbar) lineToolbar.classList.toggle('hidden', !(nextTool === 'line' || nextTool === 'circle'));
+      const roomPolyToolbar = board.querySelector('.floorplan-room-poly-toolbar');
+      if (roomPolyToolbar) {
+        roomPolyToolbar.classList.toggle('hidden', nextTool !== 'room-poly');
+        if (nextTool === 'room-poly') updateRoomPolyToolbar();
+      }
       if (hint) {
         if (nextTool === 'symbol') {
           const preset = state.symbolPreset || HOUSEHOLD_SYMBOLS[0];
@@ -2925,21 +2966,68 @@ const definition = {
       setFeedback('Joined at corner');
     }
 
+    function cleanupAfterItemRemoval(removedIdSet) {
+      if (removedIdSet && removedIdSet.size) {
+        state.items.forEach((it) => {
+          if (it && it.wallId && removedIdSet.has(String(it.wallId))) {
+            delete it.wallId;
+          }
+        });
+      }
+      const groupCounts = new Map();
+      state.items.forEach((it) => {
+        if (it && it.groupId) {
+          groupCounts.set(it.groupId, (groupCounts.get(it.groupId) || 0) + 1);
+        }
+      });
+      state.items.forEach((it) => {
+        if (it && it.groupId && (groupCounts.get(it.groupId) || 0) < 2) {
+          delete it.groupId;
+        }
+      });
+    }
+
+    function cloneItemsRemapped(sourceList, offsetFn) {
+      const idMap = new Map();
+      const rawGroupCounts = new Map();
+      sourceList.forEach((item) => {
+        const oldId = String(item.id);
+        const newId = `floorplan-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+        idMap.set(oldId, newId);
+        if (item.groupId) rawGroupCounts.set(item.groupId, (rawGroupCounts.get(item.groupId) || 0) + 1);
+      });
+      const groupIdMap = new Map();
+      rawGroupCounts.forEach((cnt, gid) => {
+        if (cnt >= 2) groupIdMap.set(gid, `grp-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`);
+      });
+      return sourceList.map((item) => {
+        const clone = JSON.parse(JSON.stringify(item));
+        clone.id = idMap.get(String(item.id));
+        clone.floor = state.currentFloor;
+        clone.zIndex = nextZIndex();
+        if (clone.groupId) {
+          if (groupIdMap.has(clone.groupId)) clone.groupId = groupIdMap.get(clone.groupId);
+          else delete clone.groupId;
+        }
+        if (clone.wallId) {
+          if (idMap.has(String(clone.wallId))) clone.wallId = idMap.get(String(clone.wallId));
+          else delete clone.wallId;
+        }
+        offsetFn(clone);
+        return clone;
+      });
+    }
+
     function duplicateSelection() {
       const targets = editableSelection();
       if (!targets.length) return;
       pushUndoCheckpoint();
-      const clones = targets.map((item) => {
-        const clone = JSON.parse(JSON.stringify(item));
-        clone.id = `floorplan-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-        clone.floor = state.currentFloor;
-        clone.zIndex = nextZIndex();
+      const clones = cloneItemsRemapped(targets, (clone) => {
         clone.x = clampWorldCoord((clone.x || 40) + 16);
         clone.y = clampWorldCoord((clone.y || 40) + 16);
         if (typeof clone.x2 === 'number') clone.x2 = clampWorldCoord(clone.x2 + 16);
         if (typeof clone.y2 === 'number') clone.y2 = clampWorldCoord(clone.y2 + 16);
         if (Array.isArray(clone.points)) clone.points = clone.points.map(p => ({ x: clampWorldCoord(p.x + 16), y: clampWorldCoord(p.y + 16) }));
-        return clone;
       });
       state.items.push(...clones);
       state.selectedIds = new Set(clones.map(clone => String(clone.id)));
@@ -2961,14 +3049,9 @@ const definition = {
       const first = state.clipboardItems[0];
       const dx = target ? target.x - (first.x || 0) : 20;
       const dy = target ? target.y - (first.y || 0) : 20;
-      const clones = state.clipboardItems.map((item) => {
-        const clone = JSON.parse(JSON.stringify(item));
-        clone.id = `floorplan-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-        clone.floor = state.currentFloor;
-        clone.zIndex = nextZIndex();
+      const clones = cloneItemsRemapped(state.clipboardItems, (clone) => {
         translateItemRaw(clone, dx, dy);
         clone.pasted = true;
-        return clone;
       });
       state.items.push(...clones);
       state.selectedIds = new Set(clones.map(c => String(c.id)));
@@ -2991,8 +3074,12 @@ const definition = {
         };
       }
       if (kind === 'room') {
-        const w = Math.max(60, item.width || 120);
-        const h = Math.max(40, item.height || 80);
+        if (isPolygonRoom(item)) {
+          const b = pointsBounds(item.points);
+          return { minX: b.left, minY: b.top, maxX: b.right, maxY: b.bottom };
+        }
+        const w = Math.max(MIN_ROOM_W, item.width || 120);
+        const h = Math.max(MIN_ROOM_H, item.height || 80);
         return { minX: item.x, minY: item.y, maxX: item.x + w, maxY: item.y + h };
       }
       if (kind === 'circle') {
@@ -3092,6 +3179,20 @@ const definition = {
     const MIN_ROOM_H = 34;
 
     function getRoomBox(room) {
+      if (isPolygonRoom(room)) {
+        const b = pointsBounds(room.points);
+        const width = Math.max(MIN_ROOM_W, b.width || 120);
+        const height = Math.max(MIN_ROOM_H, b.height || 80);
+        return {
+          left: b.left,
+          top: b.top,
+          right: b.left + width,
+          bottom: b.top + height,
+          width,
+          height,
+          points: roomToPoints(room),
+        };
+      }
       const width = Math.max(MIN_ROOM_W, room.width || 120);
       const height = Math.max(MIN_ROOM_H, room.height || 80);
       return {
@@ -3102,6 +3203,37 @@ const definition = {
         width,
         height,
       };
+    }
+
+    function wallFitsRoomPerimeter(wallEdge, roomSnap) {
+      if (!roomSnap) return false;
+      if (!Array.isArray(roomSnap.points)) {
+        const side = getWallRoomEdge(wallEdge, roomSnap);
+        if (!side) return false;
+        return (side === 'top' || side === 'bottom')
+          ? (Math.min(wallEdge.x1, wallEdge.x2) >= roomSnap.left - CONNECT_TOL && Math.max(wallEdge.x1, wallEdge.x2) <= roomSnap.right + CONNECT_TOL)
+          : (Math.min(wallEdge.y1, wallEdge.y2) >= roomSnap.top - CONNECT_TOL && Math.max(wallEdge.y1, wallEdge.y2) <= roomSnap.bottom + CONNECT_TOL);
+      }
+      const wLen = Math.hypot(wallEdge.x2 - wallEdge.x1, wallEdge.y2 - wallEdge.y1);
+      if (wLen < MIN_EDGE_OVERLAP) return false;
+      const wux = (wallEdge.x2 - wallEdge.x1) / wLen;
+      const wuy = (wallEdge.y2 - wallEdge.y1) / wLen;
+      return roomEdges({ points: roomSnap.points }).some((e) => {
+        const eLen = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+        if (eLen < MIN_EDGE_OVERLAP) return false;
+        const eux = (e.x2 - e.x1) / eLen;
+        const euy = (e.y2 - e.y1) / eLen;
+        if (Math.abs((wux * eux) + (wuy * euy)) < 0.98) return false;
+        const d1 = Math.abs(((e.x2 - e.x1) * (wallEdge.y1 - e.y1)) - ((e.y2 - e.y1) * (wallEdge.x1 - e.x1))) / eLen;
+        const d2 = Math.abs(((e.x2 - e.x1) * (wallEdge.y2 - e.y1)) - ((e.y2 - e.y1) * (wallEdge.x2 - e.x1))) / eLen;
+        if (d1 > CONNECT_TOL || d2 > CONNECT_TOL) return false;
+        const t1 = ((wallEdge.x1 - e.x1) * eux) + ((wallEdge.y1 - e.y1) * euy);
+        const t2 = ((wallEdge.x2 - e.x1) * eux) + ((wallEdge.y2 - e.y1) * euy);
+        const tMin = Math.min(t1, t2);
+        const tMax = Math.max(t1, t2);
+        const overlap = Math.min(eLen, tMax) - Math.max(0, tMin);
+        return overlap >= MIN_EDGE_OVERLAP && tMin >= -CONNECT_TOL && tMax <= eLen + CONNECT_TOL;
+      });
     }
 
     function wallOrientation(edge) {
@@ -3353,17 +3485,12 @@ const definition = {
           if ((other.kind || classifyItem(other)) !== 'wall') return;
           const origW = snap.walls.get(wId);
           if (!origW) return;
-          const side = getWallRoomEdge(origW, origR);
-          if (!side) return;
-          const fitsEdge = (side === 'top' || side === 'bottom')
-            ? (Math.min(origW.x1, origW.x2) >= origR.left - CONNECT_TOL && Math.max(origW.x1, origW.x2) <= origR.right + CONNECT_TOL)
-            : (Math.min(origW.y1, origW.y2) >= origR.top - CONNECT_TOL && Math.max(origW.y1, origW.y2) <= origR.bottom + CONNECT_TOL);
-          if (!fitsEdge) return;
+          if (!wallFitsRoomPerimeter(origW, origR)) return;
 
           const touchesStationaryRoom = [...snap.rooms.entries()].some(([otherRoomId, otherBox]) => (
             otherRoomId !== roomId
             && !dragIdSet.has(otherRoomId)
-            && Boolean(getWallRoomEdge(origW, otherBox))
+            && wallFitsRoomPerimeter(origW, otherBox)
           ));
           if (touchesStationaryRoom) return;
 
@@ -3500,6 +3627,7 @@ const definition = {
       pushUndoCheckpoint();
       const removeIds = new Set(targets.map(item => String(item.id)));
       state.items = state.items.filter(item => !removeIds.has(String(item.id)));
+      cleanupAfterItemRemoval(removeIds);
       state.selectedIds.clear();
       state.selectedId = null;
       renderScene();
@@ -3621,8 +3749,16 @@ const definition = {
           return `${formatFeet(dims.widthFt * UNITS_PER_FOOT)} × ${formatFeet(dims.heightFt * UNITS_PER_FOOT)} · sill ${formatFeet(dims.sillFt * UNITS_PER_FOOT)}`;
         }
       }
-      const width = Math.max(1, kind === 'room' ? Math.max(60, item.width || 120) : (item.width || 16));
-      const height = Math.max(1, kind === 'room' ? Math.max(40, item.height || 80) : (item.height || 16));
+      if (kind === 'room') {
+        if (isPolygonRoom(item)) {
+          return `${Math.round(polygonAreaSqFt(item, UNITS_PER_FOOT))} sq ft · ${item.points.length} corners`;
+        }
+        const width = Math.max(MIN_ROOM_W, item.width || 120);
+        const height = Math.max(MIN_ROOM_H, item.height || 80);
+        return `${formatFeet(width)} × ${formatFeet(height)}`;
+      }
+      const width = Math.max(1, item.width || 16);
+      const height = Math.max(1, item.height || 16);
       return `${formatFeet(width)} × ${formatFeet(height)}`;
     }
 
@@ -3645,7 +3781,11 @@ const definition = {
       propToolbar.querySelectorAll('.floorplan-prop-door').forEach((btn) => {
         btn.classList.toggle('hidden', !hasDoor);
       });
-      const hasEditableRoom = editable.some(item => (item.kind || classifyItem(item)) === 'room');
+      const editableRooms = editable.filter(item => (item.kind || classifyItem(item)) === 'room');
+      const hasEditableRoom = editableRooms.length > 0;
+      propToolbar.querySelectorAll('.floorplan-prop-merge-rooms').forEach((btn) => {
+        btn.classList.toggle('hidden', editableRooms.length < 2);
+      });
       const canLabel = hasEditableRoom || (editable.length === 1 && !['wall'].includes(editable[0].kind || classifyItem(editable[0])) && !['door', 'window'].includes(fixtureSubtype(editable[0])));
       propToolbar.querySelectorAll('.floorplan-prop-label-btn').forEach((btn) => {
         btn.classList.toggle('hidden', !canLabel);
@@ -3989,6 +4129,7 @@ const definition = {
           el('div', { className: 'floorplan-insp-actions' }, [
             el('button', { className: 'floorplan-insp-group', type: 'button', title: 'Group (Ctrl+G)', on: { click: () => groupSelection() } }, ['⧉ Group']),
             ...(anyGrouped ? [el('button', { className: 'floorplan-insp-ungroup', type: 'button', title: 'Ungroup (Ctrl+Shift+G)', on: { click: () => ungroupSelection() } }, ['Ungroup'])] : []),
+            ...(roomTargets.length >= 2 ? [el('button', { className: 'floorplan-insp-merge-rooms', type: 'button', title: 'Merge selected touching or overlapping rooms into one', on: { click: () => mergeSelectedRooms() } }, ['⊞ Merge Rooms'])] : []),
             ...((selected.length === 2 && linears.length === 2) ? [el('button', { className: 'floorplan-insp-join', type: 'button', title: 'Join the two walls/lines at their intersection', on: { click: () => joinSelection() } }, ['⌐ Join'])] : []),
             lockButton(selected),
           ]),
@@ -4055,29 +4196,85 @@ const definition = {
         rows.push(roomLabelInputRow(item, 'label', 'Label', () => {
           titleEl.textContent = inspectorTitle(item, kind, sub);
         }));
-        rows.push(feetField('Width', 'width', () => Math.max(60, item.width || 120), (u) => {
-          const snap = captureFloorSnapshot();
-          const origBox = getRoomBox(item);
-          item.width = clamp(u, 40, 4000);
-          applyRoomResizeCoupling(item, origBox, snap);
-        }));
-        rows.push(feetField('Height', 'height', () => Math.max(40, item.height || 80), (u) => {
-          const snap = captureFloorSnapshot();
-          const origBox = getRoomBox(item);
-          item.height = clamp(u, 34, 4000);
-          applyRoomResizeCoupling(item, origBox, snap);
-        }));
-        const computeAreaText = () => {
-          const rw = Math.max(60, item.width || 120);
-          const rh = Math.max(40, item.height || 80);
-          return `${Math.round((rw / UNITS_PER_FOOT) * (rh / UNITS_PER_FOOT))} sq ft`;
+        const scalePolygonAxis = (axis, nextSpan) => {
+          const b = pointsBounds(item.points);
+          const span = Math.max(axis === 'x' ? MIN_ROOM_W : MIN_ROOM_H, nextSpan);
+          const oldSpan = Math.max(1, axis === 'x' ? b.width : b.height);
+          const ratio = span / oldSpan;
+          item.points = item.points.map(p => ({
+            x: axis === 'x' ? clampWorldCoord(b.left + (p.x - b.left) * ratio) : p.x,
+            y: axis === 'y' ? clampWorldCoord(b.top + (p.y - b.top) * ratio) : p.y,
+          }));
+          syncRoomBoundsFromPoints(item);
         };
+        rows.push(feetField('Width', 'width', () => isPolygonRoom(item) ? pointsBounds(item.points).width : Math.max(MIN_ROOM_W, item.width || 120), (u) => {
+          const snap = captureFloorSnapshot();
+          const origBox = getRoomBox(item);
+          if (isPolygonRoom(item)) {
+            scalePolygonAxis('x', clamp(u, MIN_ROOM_W, 4000));
+          } else {
+            item.width = clamp(u, MIN_ROOM_W, 4000);
+            applyRoomResizeCoupling(item, origBox, snap);
+          }
+        }));
+        rows.push(feetField('Height', 'height', () => isPolygonRoom(item) ? pointsBounds(item.points).height : Math.max(MIN_ROOM_H, item.height || 80), (u) => {
+          const snap = captureFloorSnapshot();
+          const origBox = getRoomBox(item);
+          if (isPolygonRoom(item)) {
+            scalePolygonAxis('y', clamp(u, MIN_ROOM_H, 4000));
+          } else {
+            item.height = clamp(u, MIN_ROOM_H, 4000);
+            applyRoomResizeCoupling(item, origBox, snap);
+          }
+        }));
+        const computeAreaText = () => `${Math.round(polygonAreaSqFt(item, UNITS_PER_FOOT))} sq ft`;
         const areaValue = el('span', { className: 'floorplan-insp-area' }, [computeAreaText()]);
         inspectorRefreshers.push(() => { areaValue.textContent = computeAreaText(); });
         rows.push(el('div', { className: 'floorplan-insp-row' }, [
           el('span', { className: 'floorplan-insp-label' }, ['Area']),
           areaValue,
         ]));
+        if (isPolygonRoom(item)) {
+          const cornersValue = el('span', { className: 'floorplan-insp-corners' }, [`${item.points.length} corners`]);
+          inspectorRefreshers.push(() => { cornersValue.textContent = `${(item.points || []).length} corners`; });
+          rows.push(el('div', { className: 'floorplan-insp-row' }, [
+            el('span', { className: 'floorplan-insp-label' }, ['Shape']),
+            cornersValue,
+          ]));
+          rows.push(el('div', { className: 'floorplan-insp-row' }, [
+            el('button', {
+              className: 'floorplan-insp-simplify-room',
+              type: 'button',
+              title: 'Remove redundant collinear points',
+              on: {
+                click: () => {
+                  const next = simplifyPolygon(item.points, 0.5);
+                  if (next.length >= 3 && next.length < item.points.length) {
+                    pushUndoCheckpoint();
+                    item.points = next;
+                    syncRoomBoundsFromPoints(item);
+                    inspectorSig = null;
+                    renderScene();
+                    queuePersistDraft();
+                    setFeedback(`Simplified room to ${next.length} corners`);
+                  } else {
+                    showToast('Room corners are already simplified.', 'info');
+                  }
+                },
+              },
+            }, ['Simplify Corners']),
+          ]));
+          rows.push(el('div', { className: 'floorplan-room-poly-hint' }, ['Drag edge squares to add corners; right-click or double-click a corner to remove.']));
+        } else {
+          rows.push(el('div', { className: 'floorplan-insp-row' }, [
+            el('button', {
+              className: 'floorplan-insp-edit-corners',
+              type: 'button',
+              title: 'Convert rectangle to editable polygon corners (L-shapes, alcoves, bumpouts)',
+              on: { click: () => convertRoomToPolygon(item) },
+            }, ['⬠ Edit Corners']),
+          ]));
+        }
         rows.push(...roomCeilingAndSqftRows(item));
         const roomFacingEl = el('span', { className: 'floorplan-insp-facing' }, ['']);
         const refreshRoomFacing = () => {
@@ -4343,10 +4540,11 @@ const definition = {
       if (input) { input.focus(); if (typeof input.select === 'function') input.select(); }
     }
 
-    /* Delete a vertex from a line/shape (row 25). */
+    /* Delete a vertex from a line/shape/polygon room (row 25). */
     function deleteVertex(item, idx) {
       if (!item || !Array.isArray(item.points)) return;
-      const canDelete = item.closed ? item.points.length > 3 : item.points.length > 2;
+      const isRoom = (item.kind || classifyItem(item)) === 'room';
+      const canDelete = (isRoom || item.closed) ? item.points.length > 3 : item.points.length > 2;
       if (!canDelete) {
         showToast('Cannot delete — minimum points reached.', 'error');
         return;
@@ -4354,11 +4552,183 @@ const definition = {
       if (idx < 0 || idx >= item.points.length) return;
       pushUndoCheckpoint();
       item.points.splice(idx, 1);
-      item.x = item.points[0].x;
-      item.y = item.points[0].y;
+      if (isRoom) {
+        syncRoomBoundsFromPoints(item);
+      } else {
+        item.x = item.points[0].x;
+        item.y = item.points[0].y;
+      }
       renderScene();
       queuePersistDraft();
       setFeedback('Vertex deleted');
+    }
+
+    function snapPointForRoomPoly(rawPoint, draftPoints = [], shiftKey = false) {
+      let pt = snapPointForTool(rawPoint, 'room-poly');
+      if (currentSnapUnits() > 0) {
+        pt = snapPointToAnchors(pt, getSnapAnchorPoints(), 14);
+      }
+      // Align to existing draft corners so L-shapes / alcoves close squarely
+      for (const dp of draftPoints) {
+        if (Math.abs(pt.x - dp.x) <= 12) pt = { ...pt, x: dp.x };
+        if (Math.abs(pt.y - dp.y) <= 12) pt = { ...pt, y: dp.y };
+      }
+      if (shiftKey && draftPoints.length >= 1) {
+        const prev = draftPoints[draftPoints.length - 1];
+        const dx = pt.x - prev.x;
+        const dy = pt.y - prev.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 1) {
+          const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          pt = {
+            x: clampWorldCoord(Math.round((prev.x + Math.cos(ang) * len) * 100) / 100),
+            y: clampWorldCoord(Math.round((prev.y + Math.sin(ang) * len) * 100) / 100),
+          };
+        }
+      }
+      return pt;
+    }
+
+    function updateRoomPolyToolbar() {
+      const tb = board.querySelector('.floorplan-room-poly-toolbar');
+      if (!tb) return;
+      const pts = state.roomPolyDraft?.points || [];
+      const statusEl = tb.querySelector('.floorplan-room-poly-status');
+      const undoBtn = tb.querySelector('.floorplan-room-poly-undo');
+      const finishBtn = tb.querySelector('.floorplan-room-poly-finish');
+      if (undoBtn) undoBtn.disabled = pts.length === 0;
+      if (finishBtn) finishBtn.disabled = pts.length < 3;
+      if (statusEl) {
+        if (pts.length === 0) statusEl.textContent = 'Click corners to draw room';
+        else if (pts.length < 3) statusEl.textContent = `${pts.length} corner${pts.length === 1 ? '' : 's'} — click ${3 - pts.length} more`;
+        else {
+          const sqft = Math.round(polygonAreaSqFt({ points: pts }, UNITS_PER_FOOT));
+          statusEl.textContent = `${pts.length} corners · ~${sqft} sq ft`;
+        }
+      }
+    }
+
+    function finalizeRoomPoly() {
+      const draft = state.roomPolyDraft;
+      state.roomPolyDraft = null;
+      state.roomPolyCursor = null;
+      if (!draft || draft.points.length < 3) {
+        updateRoomPolyToolbar();
+        renderScene();
+        return;
+      }
+      const pts = simplifyPolygon(ensureWindingCW(draft.points), 0.5);
+      if (pts.length < 3 || polygonAreaSqFt({ points: pts }, UNITS_PER_FOOT) < 1) {
+        showToast('Draw at least 3 corners to form a room.', 'error');
+        updateRoomPolyToolbar();
+        renderScene();
+        return;
+      }
+      pushUndoCheckpoint();
+      const item = {
+        id: `floorplan-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        kind: 'room',
+        type: 'Room',
+        label: '',
+        layer: 'room',
+        points: pts,
+      };
+      syncRoomBoundsFromPoints(item);
+      registerNewItem(item);
+      state.items.push(item);
+      state.lastCreateAt = Date.now();
+      updateRoomPolyToolbar();
+      renderScene();
+      queuePersistDraft();
+      setFeedback(`Room shape added (${pts.length} corners · ${Math.round(polygonAreaSqFt(item, UNITS_PER_FOOT))} sq ft)`);
+    }
+
+    function cancelRoomPolyDraft() {
+      if (!state.roomPolyDraft) return;
+      state.roomPolyDraft = null;
+      state.roomPolyCursor = null;
+      updateRoomPolyToolbar();
+      renderScene();
+      setFeedback('Room shape cancelled');
+    }
+
+    function undoRoomPolyPoint() {
+      if (!state.roomPolyDraft || !state.roomPolyDraft.points.length) return;
+      state.roomPolyDraft.points.pop();
+      if (!state.roomPolyDraft.points.length) state.roomPolyDraft = null;
+      updateRoomPolyToolbar();
+      renderScene();
+    }
+
+    function convertRoomToPolygon(room) {
+      if (!room || isPolygonRoom(room)) return;
+      pushUndoCheckpoint();
+      room.points = ensureWindingCW(roomToPoints(room));
+      syncRoomBoundsFromPoints(room);
+      inspectorSig = null;
+      renderScene();
+      queuePersistDraft();
+      setFeedback('Room corners editable — drag edge squares to add corners');
+    }
+
+    function mergeSelectedRooms() {
+      const rooms = editableSelection().filter(it => (it.kind || classifyItem(it)) === 'room');
+      if (rooms.length < 2) {
+        showToast('Select two or more rooms to merge.', 'error');
+        return;
+      }
+      const origPolys = rooms.map(r => roomToPoints(r));
+      const merged = mergeRoomPolygons(origPolys, CONNECT_TOL);
+      if (!merged.ok) {
+        showToast(
+          merged.reason === 'hole'
+            ? 'Merged rooms cannot enclose an empty courtyard hole.'
+            : 'Rooms must touch or overlap to merge.',
+          'error',
+        );
+        return;
+      }
+
+      pushUndoCheckpoint();
+      const primary = rooms.find(r => hasMeaningfulLabel(r.label)) || rooms[0];
+      const mergedInterior = [];
+      rooms.forEach((r) => {
+        if (Array.isArray(r.interior)) mergedInterior.push(...r.interior);
+      });
+      primary.interior = mergedInterior;
+      if (!primary.kgNodeId) {
+        const kgSrc = rooms.find(r => r.kgNodeId);
+        if (kgSrc) primary.kgNodeId = kgSrc.kgNodeId;
+      }
+      if (!primary.roomId) {
+        const rmSrc = rooms.find(r => r.roomId);
+        if (rmSrc) primary.roomId = rmSrc.roomId;
+      }
+      primary.points = merged.points;
+      syncRoomBoundsFromPoints(primary);
+
+      const removeIds = new Set(rooms.filter(r => r.id !== primary.id).map(r => String(r.id)));
+      let removedWalls = 0;
+      state.items.forEach((it) => {
+        if (getItemFloor(it) !== state.currentFloor) return;
+        if (isMutationLocked(it)) return;
+        if ((it.kind || classifyItem(it)) !== 'wall') return;
+        if (isWallOnRemovedMergeSeam(getWallEndpoints(it), origPolys, merged.points, CONNECT_TOL)) {
+          removeIds.add(String(it.id));
+          removedWalls += 1;
+        }
+      });
+
+      state.items = state.items.filter(it => !removeIds.has(String(it.id)));
+      cleanupAfterItemRemoval(removeIds);
+      setSingleSelection(String(primary.id));
+      inspectorSig = null;
+      renderScene();
+      queuePersistDraft();
+      const sqft = Math.round(polygonAreaSqFt(primary, UNITS_PER_FOOT));
+      const msg = `Merged ${rooms.length} rooms (${sqft} sq ft${removedWalls ? `, removed ${removedWalls} interior wall${removedWalls === 1 ? '' : 's'}` : ''})`;
+      setFeedback(msg);
+      showToast(msg, 'success');
     }
 
     function finalizeLine(closed) {
@@ -4526,9 +4896,13 @@ const definition = {
           add((item.x || 0) - r, (item.y || 0) - r);
           add((item.x || 0) + r, (item.y || 0) + r);
         } else if (kind === 'room') {
-          const w = Math.max(60, item.width || 120);
-          const h = Math.max(40, item.height || 80);
-          add(item.x, item.y); add(item.x + w, item.y + h);
+          if (isPolygonRoom(item)) {
+            item.points.forEach(p => add(p.x, p.y));
+          } else {
+            const w = Math.max(MIN_ROOM_W, item.width || 120);
+            const h = Math.max(MIN_ROOM_H, item.height || 80);
+            add(item.x, item.y); add(item.x + w, item.y + h);
+          }
         } else {
           const w = Math.max(8, item.width || 18);
           const h = Math.max(8, item.height || 18);
@@ -4582,8 +4956,6 @@ const definition = {
     board.addEventListener('click', (event) => {
       const control = event.target && event.target.closest ? event.target.closest('button, summary') : null;
       if (!control) return;
-      if (control.classList.contains('floorplan-export-3d-jpeg')) export3dJpeg();
-      if (control.classList.contains('floorplan-export-3d-pdf')) export3dPdf();
       const label = normalizeText(control.getAttribute('title') || control.textContent || '');
       if (label) setFeedback(`Action: ${label}`);
     });
@@ -4881,23 +5253,42 @@ const definition = {
         const underlayClass = isAlignedOverlay ? ' floorplan-underlay' : '';
 
         if (kind === 'room') {
-          const width = Math.max(60, item.width || 120);
-          const height = Math.max(40, item.height || 80);
-          const rect = svgEl('rect', {
-            x: item.x,
-            y: item.y,
-            width,
-            height,
-            rx: 10,
-            fill: isAlignedOverlay ? '#e2e8f0' : '#dbeafe',
-            stroke: isAlignedOverlay ? '#94a3b8' : '#60a5fa',
-            'stroke-width': isAlignedOverlay ? '1.5' : '2',
-            className: `floorplan-room floorplan-item${isSelected ? ' floorplan-selected' : ''}${underlayClass}`,
-            ...itemIdentityAttrs,
-            'data-floorplan-kind': 'room',
-            opacity: itemOpacity,
-          });
-          layer.append(rect);
+          const isPoly = isPolygonRoom(item);
+          const pts = isPoly ? item.points : roomToPoints(item);
+          const bounds = pointsBounds(pts);
+          const width = Math.max(MIN_ROOM_W, bounds.width || 120);
+          const height = Math.max(MIN_ROOM_H, bounds.height || 80);
+          const lp = roomLabelPoint(item);
+          if (isPoly) {
+            layer.append(svgEl('polygon', {
+              points: pts.map(p => `${p.x},${p.y}`).join(' '),
+              fill: isAlignedOverlay ? '#e2e8f0' : '#dbeafe',
+              stroke: isAlignedOverlay ? '#94a3b8' : '#60a5fa',
+              'stroke-width': isAlignedOverlay ? '1.5' : '2',
+              'stroke-linejoin': 'round',
+              className: `floorplan-room floorplan-room-poly floorplan-item${isSelected ? ' floorplan-selected' : ''}${underlayClass}`,
+              ...itemIdentityAttrs,
+              'data-floorplan-kind': 'room',
+              'data-room-corners': String(pts.length),
+              opacity: itemOpacity,
+            }));
+          } else {
+            const rect = svgEl('rect', {
+              x: item.x,
+              y: item.y,
+              width,
+              height,
+              rx: 10,
+              fill: isAlignedOverlay ? '#e2e8f0' : '#dbeafe',
+              stroke: isAlignedOverlay ? '#94a3b8' : '#60a5fa',
+              'stroke-width': isAlignedOverlay ? '1.5' : '2',
+              className: `floorplan-room floorplan-item${isSelected ? ' floorplan-selected' : ''}${underlayClass}`,
+              ...itemIdentityAttrs,
+              'data-floorplan-kind': 'room',
+              opacity: itemOpacity,
+            });
+            layer.append(rect);
+          }
           if (state.showCeilings && !isAlignedOverlay) {
             const ceilH = getRoomCeilingHeightFt(item, state.defaultWallHeight);
             const ceilStyle = getRoomCeilingStyle(item);
@@ -4907,34 +5298,46 @@ const definition = {
               'data-ceiling-style': ceilStyle,
               style: { pointerEvents: 'none' },
             });
-            ceilGroup.append(svgEl('rect', {
-              x: item.x + 3,
-              y: item.y + 3,
-              width: Math.max(10, width - 6),
-              height: Math.max(10, height - 6),
-              rx: 8,
-              fill: 'rgba(14, 165, 233, 0.08)',
-              stroke: '#0284c7',
-              'stroke-width': 1.2,
-              'stroke-dasharray': ceilStyle === 'coffered' ? '6 4' : '4 4',
-            }));
-            if (ceilStyle === 'vaulted' || ceilStyle === 'cathedral') {
-              ceilGroup.append(svgEl('line', {
-                x1: width >= height ? item.x + 4 : item.x + width / 2,
-                y1: width >= height ? item.y + height / 2 : item.y + 4,
-                x2: width >= height ? item.x + width - 4 : item.x + width / 2,
-                y2: width >= height ? item.y + height / 2 : item.y + height - 4,
+            if (isPoly) {
+              ceilGroup.append(svgEl('polygon', {
+                points: pts.map(p => `${p.x},${p.y}`).join(' '),
+                fill: 'rgba(14, 165, 233, 0.08)',
                 stroke: '#0284c7',
                 'stroke-width': 1.2,
-                'stroke-dasharray': '5 3',
+                'stroke-dasharray': ceilStyle === 'coffered' ? '6 4' : '4 4',
               }));
+            } else {
+              ceilGroup.append(svgEl('rect', {
+                x: item.x + 3,
+                y: item.y + 3,
+                width: Math.max(10, width - 6),
+                height: Math.max(10, height - 6),
+                rx: 8,
+                fill: 'rgba(14, 165, 233, 0.08)',
+                stroke: '#0284c7',
+                'stroke-width': 1.2,
+                'stroke-dasharray': ceilStyle === 'coffered' ? '6 4' : '4 4',
+              }));
+              if (ceilStyle === 'vaulted' || ceilStyle === 'cathedral') {
+                ceilGroup.append(svgEl('line', {
+                  x1: width >= height ? item.x + 4 : item.x + width / 2,
+                  y1: width >= height ? item.y + height / 2 : item.y + 4,
+                  x2: width >= height ? item.x + width - 4 : item.x + width / 2,
+                  y2: width >= height ? item.y + height / 2 : item.y + height - 4,
+                  stroke: '#0284c7',
+                  'stroke-width': 1.2,
+                  'stroke-dasharray': '5 3',
+                }));
+              }
             }
             const badgeG = svgEl('g', { className: 'floorplan-room-ceiling-badge' });
             const cText = `CLG ${ceilH}' · ${ceilStyle}`;
             const bW = Math.max(76, cText.length * 5.6 + 10);
+            const badgeX = isPoly ? (lp.x - bW / 2) : (item.x + 8);
+            const badgeY = isPoly ? (lp.y - 34) : (item.y + 7);
             badgeG.append(svgEl('rect', {
-              x: item.x + 8,
-              y: item.y + 7,
+              x: badgeX,
+              y: badgeY,
               width: bW,
               height: 16,
               rx: 6,
@@ -4942,18 +5345,20 @@ const definition = {
               stroke: 'rgba(2, 132, 199, 0.45)',
               'stroke-width': 1,
             }));
-            badgeG.append(svgEl('text', { x: item.x + 8 + bW / 2, y: item.y + 18, 'text-anchor': 'middle' }, [cText]));
+            badgeG.append(svgEl('text', { x: badgeX + bW / 2, y: badgeY + 11, 'text-anchor': 'middle' }, [cText]));
             ceilGroup.append(badgeG);
             layer.append(ceilGroup);
           }
           const hasLabel = hasMeaningfulLabel(item.label);
           const showSqft = state.showRoomSqft !== false && item.showSqft !== false;
           if (hasLabel || showSqft) {
-            const cx = item.x + (width / 2);
-            const cy = item.y + (height / 2);
-            const sqft = Math.round((width / UNITS_PER_FOOT) * (height / UNITS_PER_FOOT));
+            const cx = lp.x;
+            const cy = lp.y;
+            const sqft = Math.round(polygonAreaSqFt(item, UNITS_PER_FOOT));
             const title = hasLabel ? item.label : '';
-            const sub = showSqft ? `${formatFeet(width)} × ${formatFeet(height)} · ${sqft} sq ft` : '';
+            const sub = showSqft
+              ? (isPoly ? `${sqft} sq ft` : `${formatFeet(width)} × ${formatFeet(height)} · ${sqft} sq ft`)
+              : '';
             const pillW = Math.max(84, Math.max(title.length * 7, sub.length * 5.5) + 18);
             const pillH = (hasLabel && showSqft) ? 34 : 22;
             const pill = svgEl('g', {
@@ -5276,28 +5681,72 @@ const definition = {
           };
 
           if (selected.kind === 'room') {
-            const width = Math.max(60, selected.width || 120);
-            const height = Math.max(40, selected.height || 80);
-            const left = selected.x;
-            const top = selected.y;
-            const right = left + width;
-            const bottom = top + height;
-            handleLayer.append(svgEl('rect', {
-              x: left,
-              y: top,
-              width,
-              height,
-              fill: 'none',
-              stroke: '#2563eb',
-              'stroke-width': 1.5,
-              'stroke-dasharray': '6 5',
-              class: 'floorplan-selection-box',
-            }));
-            addHandle(left, top, 'room-nw');
-            addHandle(right, top, 'room-ne');
-            addHandle(left, bottom, 'room-sw');
-            addHandle(right, bottom, 'room-se');
-            handleLayer.append(label(`${formatFeet(width)} × ${formatFeet(height)}`, right - 8, top - 10, '#1e40af', 'floorplan-measure-label'));
+            if (isPolygonRoom(selected)) {
+              const pts = selected.points;
+              const b = pointsBounds(pts);
+              handleLayer.append(svgEl('polygon', {
+                points: pts.map(p => `${p.x},${p.y}`).join(' '),
+                fill: 'none',
+                stroke: '#2563eb',
+                'stroke-width': 1.5,
+                'stroke-dasharray': '6 5',
+                class: 'floorplan-selection-box',
+              }));
+              for (let i = 0; i < pts.length; i += 1) {
+                const a = pts[i];
+                const nxt = pts[(i + 1) % pts.length];
+                handleLayer.append(svgEl('rect', {
+                  x: ((a.x + nxt.x) / 2) - 4,
+                  y: ((a.y + nxt.y) / 2) - 4,
+                  width: 8,
+                  height: 8,
+                  rx: 2,
+                  fill: '#dbeafe',
+                  stroke: '#2563eb',
+                  'stroke-width': 1.5,
+                  class: 'floorplan-vertex-mid',
+                  'data-floorplan-item': String(selected.id),
+                  'data-floorplan-handle': `mid-${i}`,
+                }));
+              }
+              pts.forEach((p, i) => {
+                handleLayer.append(svgEl('circle', {
+                  cx: p.x,
+                  cy: p.y,
+                  r: 7,
+                  fill: '#ffffff',
+                  stroke: '#0f766e',
+                  'stroke-width': 2,
+                  class: 'floorplan-resize-handle floorplan-vertex-handle',
+                  'data-floorplan-item': String(selected.id),
+                  'data-floorplan-handle': `vtx-${i}`,
+                }));
+              });
+              handleLayer.append(label(`${Math.round(polygonAreaSqFt(selected, UNITS_PER_FOOT))} sq ft`, b.right - 8, b.top - 10, '#1e40af', 'floorplan-measure-label'));
+            } else {
+              const width = Math.max(MIN_ROOM_W, selected.width || 120);
+              const height = Math.max(MIN_ROOM_H, selected.height || 80);
+              const left = selected.x;
+              const top = selected.y;
+              const right = left + width;
+              const bottom = top + height;
+              handleLayer.append(svgEl('rect', {
+                x: left,
+                y: top,
+                width,
+                height,
+                fill: 'none',
+                stroke: '#2563eb',
+                'stroke-width': 1.5,
+                'stroke-dasharray': '6 5',
+                class: 'floorplan-selection-box',
+              }));
+              addHandle(left, top, 'room-nw');
+              addHandle(right, top, 'room-ne');
+              addHandle(left, bottom, 'room-sw');
+              addHandle(right, bottom, 'room-se');
+              handleLayer.append(label(`${formatFeet(width)} × ${formatFeet(height)}`, right - 8, top - 10, '#1e40af', 'floorplan-measure-label'));
+            }
           }
 
           if (selected.kind === 'wall') {
@@ -5600,6 +6049,57 @@ const definition = {
         scene.append(previewLayer);
       }
 
+      if (state.roomPolyDraft && state.roomPolyDraft.points.length > 0) {
+        const previewLayer = svgEl('g', { className: 'floorplan-preview-layer' });
+        const draftPts = state.roomPolyDraft.points;
+        const pts = draftPts.slice();
+        if (state.roomPolyCursor) pts.push(state.roomPolyCursor);
+        const canCloseOnStart = draftPts.length >= 3 && state.roomPolyCursor
+          && Math.hypot(state.roomPolyCursor.x - draftPts[0].x, state.roomPolyCursor.y - draftPts[0].y) <= 12;
+        if (pts.length >= 3) {
+          previewLayer.append(svgEl('polygon', {
+            points: pts.map(p => `${p.x},${p.y}`).join(' '),
+            fill: 'rgba(37,99,235,0.16)',
+            stroke: '#2563eb',
+            'stroke-width': '2',
+            'stroke-dasharray': '8 5',
+            'stroke-linejoin': 'round',
+          }));
+        } else if (pts.length >= 2) {
+          previewLayer.append(svgEl('polyline', {
+            points: pts.map(p => `${p.x},${p.y}`).join(' '),
+            fill: 'none',
+            stroke: '#2563eb',
+            'stroke-width': '2',
+            'stroke-dasharray': '8 5',
+            'stroke-linejoin': 'round',
+          }));
+        }
+        draftPts.forEach((p, idx) => {
+          previewLayer.append(svgEl('circle', {
+            cx: p.x,
+            cy: p.y,
+            r: idx === 0 && canCloseOnStart ? 9 : 4.5,
+            fill: idx === 0 && canCloseOnStart ? 'rgba(22,163,74,0.22)' : '#2563eb',
+            stroke: idx === 0 && canCloseOnStart ? '#16a34a' : '#ffffff',
+            'stroke-width': idx === 0 && canCloseOnStart ? 2 : 1.5,
+          }));
+        });
+        if (state.roomPolyCursor && draftPts.length >= 1) {
+          const prev = draftPts[draftPts.length - 1];
+          const segLen = Math.hypot(state.roomPolyCursor.x - prev.x, state.roomPolyCursor.y - prev.y);
+          if (segLen > 4) {
+            previewLayer.append(label(formatFeet(segLen), (prev.x + state.roomPolyCursor.x) / 2, ((prev.y + state.roomPolyCursor.y) / 2) - 8, '#1d4ed8', 'floorplan-measure-label'));
+          }
+        }
+        if (pts.length >= 3) {
+          const lp = roomLabelPoint({ points: pts });
+          const sqft = Math.round(polygonAreaSqFt({ points: pts }, UNITS_PER_FOOT));
+          previewLayer.append(label(`~${sqft} sq ft`, lp.x, lp.y, '#1e40af', 'floorplan-measure-label'));
+        }
+        scene.append(previewLayer);
+      }
+
       renderInteriorView();
       updatePropToolbar();
       updateInspector();
@@ -5616,15 +6116,25 @@ const definition = {
       if (state.gestureActive) return;
       if (event.touches && event.touches.length >= 2) return;
       const isMouseInput = event.pointerType === 'mouse' || event.type === 'mousedown';
-      if (isMouseInput && event.button !== 0) return;
-      if (state.spaceDown && isMouseInput) {
+      if (isMouseInput && ((state.spaceDown && event.button === 0) || event.button === 1)) {
         event.preventDefault();
-        state.panning = { clientX: event.clientX, clientY: event.clientY, viewX: state.view.x, viewY: state.view.y };
+        const p0 = screenToWorld(0, 0);
+        const p1 = screenToWorld(100, 100);
+        state.panning = {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          viewX: state.view.x,
+          viewY: state.view.y,
+          worldPerPxX: (p1.x - p0.x) / 100,
+          worldPerPxY: (p1.y - p0.y) / 100,
+        };
         svg.setPointerCapture?.(event.pointerId);
         return;
       }
+      if (isMouseInput && event.button !== 0) return;
       if (typeof event.preventDefault === 'function') event.preventDefault();
-      const point = snapPointForTool(pointFromEvent(svg, event), state.tool);
+      const rawPoint = pointFromEvent(svg, event);
+      const point = snapPointForTool(rawPoint, state.tool);
       const now = Date.now();
       if (state.lastStartPoint && (now - state.lastStartAt) < 60) {
         const dx = Math.abs(state.lastStartPoint.x - point.x);
@@ -5643,6 +6153,24 @@ const definition = {
       });
       const targetItem = event.target && event.target.closest ? event.target.closest('[data-floorplan-item]') : null;
       const targetItemData = targetItem ? findItemById(targetItem.dataset.floorplanItem) : null;
+
+      if (state.tool === 'room-poly') {
+        if (!state.roomPolyDraft) state.roomPolyDraft = { points: [] };
+        const pts = state.roomPolyDraft.points;
+        const snapped = snapPointForRoomPoly(rawPoint, pts, Boolean(event.shiftKey));
+        if (pts.length >= 3 && Math.hypot(snapped.x - pts[0].x, snapped.y - pts[0].y) <= 12) {
+          finalizeRoomPoly();
+          return;
+        }
+        const last = pts[pts.length - 1];
+        if (last && Math.hypot(snapped.x - last.x, snapped.y - last.y) < 2) return;
+        pts.push(snapped);
+        state.roomPolyCursor = snapped;
+        updateRoomPolyToolbar();
+        setFeedback(`Room Shape: ${pts.length} corner${pts.length === 1 ? '' : 's'} — click start or press Enter to close`);
+        renderScene();
+        return;
+      }
 
       if (state.tool === 'line') {
         const snapped = snapPointForTool(point, 'wall');
@@ -5669,6 +6197,7 @@ const definition = {
           pushUndoCheckpoint();
           const itemId = targetItem.dataset.floorplanItem;
           state.items = state.items.filter(item => String(item.id) !== itemId);
+          cleanupAfterItemRemoval(new Set([String(itemId)]));
           state.selectedIds.delete(String(itemId));
           if (state.selectedId === String(itemId)) {
             state.selectedId = state.selectedIds.size === 1 ? [...state.selectedIds][0] : null;
@@ -5685,14 +6214,6 @@ const definition = {
         return;
       }
 
-      if (state.panning) {
-        const startWorld = screenToWorld(state.panning.clientX, state.panning.clientY);
-        const nowWorld = screenToWorld(event.clientX, event.clientY);
-        state.view.x = state.panning.viewX + (startWorld.x - nowWorld.x);
-        state.view.y = state.panning.viewY + (startWorld.y - nowWorld.y);
-        applyView();
-        return;
-      }
       if (state.tool === 'select') {
         const handleTarget = event.target && event.target.closest ? event.target.closest('[data-floorplan-handle]') : null;
         if (handleTarget) {
@@ -5703,7 +6224,8 @@ const definition = {
             const bounds = selectionBounds(targets);
             if (targets.length && bounds) {
               if (event.pointerId !== undefined) svg.setPointerCapture?.(event.pointerId);
-              pushUndoCheckpoint();
+              state.dragMoved = false;
+              state.dragUndoPending = true;
               state.resizeDrag = {
                 isGroup: true,
                 handle,
@@ -5721,17 +6243,22 @@ const definition = {
           if (item) {
             if (event.pointerId !== undefined) svg.setPointerCapture?.(event.pointerId);
             setSingleSelection(itemId);
-            pushUndoCheckpoint();
+            let insertedMidpoint = false;
             // Dragging a midpoint handle inserts a new vertex there, then drags it (row 25).
             if (handle && handle.startsWith('mid-') && Array.isArray(item.points)) {
+              pushUndoCheckpoint();
+              insertedMidpoint = true;
               const segIndex = parseInt(handle.slice(4), 10);
               const a = item.points[segIndex];
               const b = item.points[(segIndex + 1) % item.points.length];
               if (a && b) {
                 item.points.splice(segIndex + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+                if ((item.kind || classifyItem(item)) === 'room') syncRoomBoundsFromPoints(item);
                 handle = `vtx-${segIndex + 1}`;
               }
             }
+            state.dragMoved = insertedMidpoint;
+            state.dragUndoPending = !insertedMidpoint;
             state.resizeDrag = {
               itemId,
               handle,
@@ -5745,6 +6272,7 @@ const definition = {
                 y2: item.y2,
                 radius: item.radius,
                 angle: Number.isFinite(item.angle) ? Number(item.angle) : 0,
+                points: Array.isArray(item.points) ? item.points.map(p => ({ x: p.x, y: p.y })) : null,
               },
             };
             state.dragStart = { x: point.x, y: point.y };
@@ -5780,7 +6308,8 @@ const definition = {
             setFeedback('Locked — unlock to move');
             return;
           }
-          pushUndoCheckpoint();
+          state.dragMoved = false;
+          state.dragUndoPending = true;
           state.dragIds = [...state.selectedIds];
           state.dragStart = { x: point.x, y: point.y };
           state.dragSnap = captureFloorSnapshot();
@@ -5801,6 +6330,8 @@ const definition = {
           renderScene();
           setFeedback(`Selected ${state.selectedIds.size} item${state.selectedIds.size === 1 ? '' : 's'}`);
         } else {
+          state.dragMoved = false;
+          state.dragUndoPending = false;
           state.dragStart = { x: point.x, y: point.y };
           state.marquee = { x: point.x, y: point.y, width: 0, height: 0 };
           if (!(event.shiftKey || event.ctrlKey || event.metaKey)) {
@@ -5834,7 +6365,20 @@ const definition = {
     function updateDraft(event) {
       if (state.gestureActive) return;
       if (event.touches && event.touches.length >= 2) return;
+      if (state.panning) {
+        if (typeof event.preventDefault === 'function') event.preventDefault();
+        state.view.x = state.panning.viewX - (event.clientX - state.panning.clientX) * state.panning.worldPerPxX;
+        state.view.y = state.panning.viewY - (event.clientY - state.panning.clientY) * state.panning.worldPerPxY;
+        applyView();
+        return;
+      }
       if (typeof event.preventDefault === 'function') event.preventDefault();
+      if (state.tool === 'room-poly') {
+        if (!state.roomPolyDraft) return;
+        state.roomPolyCursor = snapPointForRoomPoly(pointFromEvent(svg, event), state.roomPolyDraft.points, Boolean(event.shiftKey));
+        renderScene();
+        return;
+      }
       if (state.tool === 'line') {
         if (!state.lineDraft) return;
         state.lineCursor = snapPointForTool(pointFromEvent(svg, event), 'wall');
@@ -5844,6 +6388,14 @@ const definition = {
       if (state.tool === 'select') {
         const point = pointFromEvent(svg, event);
         if (state.resizeDrag) {
+          if (state.dragStart && Math.hypot(point.x - state.dragStart.x, point.y - state.dragStart.y) < 0.25) {
+            return;
+          }
+          if (state.dragUndoPending) {
+            pushUndoCheckpoint();
+            state.dragUndoPending = false;
+          }
+          state.dragMoved = true;
           if (state.resizeDrag.isGroup) {
             const { handle, bounds, members, snap } = state.resizeDrag;
             const snapped = snapPointForTool(point, 'room');
@@ -5868,14 +6420,19 @@ const definition = {
               const member = findItemById(mSnap.id);
               if (!member) return;
               if (mSnap.kind === 'room') {
-                const x1 = mapX(mSnap.x);
-                const y1 = mapY(mSnap.y);
-                const x2 = mapX(mSnap.x + Math.max(60, mSnap.width || 120));
-                const y2 = mapY(mSnap.y + Math.max(40, mSnap.height || 80));
-                member.x = x1;
-                member.y = y1;
-                member.width = Math.max(MIN_ROOM_W, x2 - x1);
-                member.height = Math.max(MIN_ROOM_H, y2 - y1);
+                if (Array.isArray(mSnap.points) && mSnap.points.length >= 3) {
+                  member.points = mSnap.points.map(p => ({ x: mapX(p.x), y: mapY(p.y) }));
+                  syncRoomBoundsFromPoints(member);
+                } else {
+                  const x1 = mapX(mSnap.x);
+                  const y1 = mapY(mSnap.y);
+                  const x2 = mapX(mSnap.x + Math.max(MIN_ROOM_W, mSnap.width || 120));
+                  const y2 = mapY(mSnap.y + Math.max(MIN_ROOM_H, mSnap.height || 80));
+                  member.x = x1;
+                  member.y = y1;
+                  member.width = Math.max(MIN_ROOM_W, x2 - x1);
+                  member.height = Math.max(MIN_ROOM_H, y2 - y1);
+                }
               } else if (mSnap.kind === 'wall') {
                 member.x = mapX(mSnap.x);
                 member.y = mapY(mSnap.y);
@@ -5917,31 +6474,77 @@ const definition = {
           const py = clampWorldCoord(snapped.y);
 
           if (item.kind === 'room') {
-            const origBox = getRoomBox({ ...origin });
-            const left0 = origin.x;
-            const top0 = origin.y;
-            const right0 = left0 + Math.max(60, origin.width || 120);
-            const bottom0 = top0 + Math.max(40, origin.height || 80);
-            let left = left0;
-            let top = top0;
-            let right = right0;
-            let bottom = bottom0;
+            if (isPolygonRoom(item) && handle && handle.startsWith('vtx-')) {
+              const idx = parseInt(handle.slice(4), 10);
+              if (item.points[idx]) {
+                let sx = px;
+                let sy = py;
+                if (currentSnapUnits() > 0) {
+                  const anch = snapPointToAnchors({ x: sx, y: sy }, getSnapAnchorPoints(), 12);
+                  sx = anch.x;
+                  sy = anch.y;
+                  item.points.forEach((op, oi) => {
+                    if (oi === idx) return;
+                    if (Math.abs(sx - op.x) <= 10) sx = op.x;
+                    if (Math.abs(sy - op.y) <= 10) sy = op.y;
+                  });
+                }
+                sx = clampWorldCoord(sx);
+                sy = clampWorldCoord(sy);
+                item.points[idx] = { x: sx, y: sy };
+                syncRoomBoundsFromPoints(item);
+                const oldPt = origin.points?.[idx];
+                if (oldPt && state.resizeDrag.snap) {
+                  state.items.forEach((other) => {
+                    if (getItemFloor(other) !== state.currentFloor || isMutationLocked(other)) return;
+                    if ((other.kind || classifyItem(other)) !== 'wall') return;
+                    const origW = state.resizeDrag.snap.walls.get(String(other.id));
+                    if (!origW) return;
+                    let touched = false;
+                    let nx1 = origW.x1;
+                    let ny1 = origW.y1;
+                    let nx2 = origW.x2;
+                    let ny2 = origW.y2;
+                    if (pointsNear(origW.x1, origW.y1, oldPt.x, oldPt.y)) {
+                      nx1 = sx; ny1 = sy; touched = true;
+                    }
+                    if (pointsNear(origW.x2, origW.y2, oldPt.x, oldPt.y)) {
+                      nx2 = sx; ny2 = sy; touched = true;
+                    }
+                    if (touched) {
+                      other.x = nx1; other.y = ny1; other.x2 = nx2; other.y2 = ny2;
+                      syncWallGeometry(other, origW, { origOpenings: state.resizeDrag.snap.openings });
+                    }
+                  });
+                }
+              }
+            } else {
+              const origBox = getRoomBox({ ...origin });
+              const left0 = origin.x;
+              const top0 = origin.y;
+              const right0 = left0 + Math.max(MIN_ROOM_W, origin.width || 120);
+              const bottom0 = top0 + Math.max(MIN_ROOM_H, origin.height || 80);
+              let left = left0;
+              let top = top0;
+              let right = right0;
+              let bottom = bottom0;
 
-            if (handle === 'room-nw' || handle === 'room-sw') left = Math.min(px, right0 - 40);
-            if (handle === 'room-ne' || handle === 'room-se') right = Math.max(px, left0 + 40);
-            if (handle === 'room-nw' || handle === 'room-ne') top = Math.min(py, bottom0 - 34);
-            if (handle === 'room-sw' || handle === 'room-se') bottom = Math.max(py, top0 + 34);
+              if (handle === 'room-nw' || handle === 'room-sw') left = Math.min(px, right0 - MIN_ROOM_W);
+              if (handle === 'room-ne' || handle === 'room-se') right = Math.max(px, left0 + MIN_ROOM_W);
+              if (handle === 'room-nw' || handle === 'room-ne') top = Math.min(py, bottom0 - MIN_ROOM_H);
+              if (handle === 'room-sw' || handle === 'room-se') bottom = Math.max(py, top0 + MIN_ROOM_H);
 
-            left = clamp(left, WORLD_COORD_MIN, WORLD_COORD_MAX - 40);
-            top = clamp(top, WORLD_COORD_MIN, WORLD_COORD_MAX - 34);
-            right = clamp(right, left + 40, WORLD_COORD_MAX);
-            bottom = clamp(bottom, top + 34, WORLD_COORD_MAX);
+              left = clamp(left, WORLD_COORD_MIN, WORLD_COORD_MAX - MIN_ROOM_W);
+              top = clamp(top, WORLD_COORD_MIN, WORLD_COORD_MAX - MIN_ROOM_H);
+              right = clamp(right, left + MIN_ROOM_W, WORLD_COORD_MAX);
+              bottom = clamp(bottom, top + MIN_ROOM_H, WORLD_COORD_MAX);
 
-            item.x = left;
-            item.y = top;
-            item.width = right - left;
-            item.height = bottom - top;
-            applyRoomResizeCoupling(item, origBox, state.resizeDrag.snap);
+              item.x = left;
+              item.y = top;
+              item.width = right - left;
+              item.height = bottom - top;
+              applyRoomResizeCoupling(item, origBox, state.resizeDrag.snap);
+            }
           }
 
           if (item.kind === 'wall') {
@@ -6041,6 +6644,12 @@ const definition = {
         if (state.dragIds.length > 0 && state.dragStart && state.dragOrigins) {
           const dx = point.x - state.dragStart.x;
           const dy = point.y - state.dragStart.y;
+          if (Math.hypot(dx, dy) <= 0.1) return;
+          if (state.dragUndoPending) {
+            pushUndoCheckpoint();
+            state.dragUndoPending = false;
+          }
+          state.dragMoved = true;
           const dragIdSet = new Set(state.dragIds.map(String));
           const movedWallIds = [];
           const movedRoomIds = [];
@@ -6059,6 +6668,7 @@ const definition = {
             if (typeof item.y2 === 'number') item.y2 = origin.y2 + dy;
             if (origin.points && Array.isArray(item.points)) {
               item.points = origin.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
+              if (k === 'room') syncRoomBoundsFromPoints(item);
             }
             if (k === 'room') movedRoomIds.push(String(itemId));
           });
@@ -6096,6 +6706,7 @@ const definition = {
       }
 
       if (state.tool === 'select') {
+        const didMutate = Boolean(state.dragMoved);
         if (state.marquee && (state.marquee.width > 3 || state.marquee.height > 3)) {
           const box = state.marquee;
           const within = (x, y) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
@@ -6104,13 +6715,16 @@ const definition = {
             if (!isItemLayerVisible(item)) return;
             if (isItemLocked(item)) return;
             const kind = item.kind || classifyItem(item);
-            if (kind === 'wall') {
-              const edge = getWallEndpoints(item);
-              const centerX = (edge.x1 + edge.x2) / 2;
-              const centerY = (edge.y1 + edge.y2) / 2;
-              if (within(centerX, centerY)) state.selectedIds.add(String(item.id));
-            } else {
-              if (within(item.x || 0, item.y || 0)) state.selectedIds.add(String(item.id));
+            const b = itemBounds(item);
+            if (!b) return;
+            const cx = (b.minX + b.maxX) * 0.5;
+            const cy = (b.minY + b.maxY) * 0.5;
+            const fullyInside = b.minX >= box.x && b.maxX <= box.x + box.width && b.minY >= box.y && b.maxY <= box.y + box.height;
+            if (fullyInside || within(cx, cy)) {
+              state.selectedIds.add(String(item.id));
+            } else if (kind === 'room' && isPolygonRoom(item)) {
+              const lp = roomLabelPoint(item);
+              if (within(lp.x, lp.y)) state.selectedIds.add(String(item.id));
             }
           });
           state.selectedId = state.selectedIds.size === 1 ? [...state.selectedIds][0] : null;
@@ -6118,12 +6732,14 @@ const definition = {
         state.dragIds = [];
         state.dragOrigins = null;
         state.dragSnap = null;
+        state.dragMoved = false;
+        state.dragUndoPending = false;
         state.marquee = null;
         state.resizeDrag = null;
         state.dragStart = null;
         debugLog('select-end');
         renderScene();
-        queuePersistDraft();
+        if (didMutate) queuePersistDraft();
         return;
       }
 
@@ -6215,7 +6831,7 @@ const definition = {
     }
 
     function fallbackClickCreate(event) {
-      if (state.tool === 'select' || state.tool === 'erase' || state.tool === 'line' || state.tool === 'measure' || state.tool === 'trim' || state.tool === 'circle') return;
+      if (state.tool === 'select' || state.tool === 'erase' || state.tool === 'line' || state.tool === 'room-poly' || state.tool === 'measure' || state.tool === 'trim' || state.tool === 'circle') return;
       if (state.preview || state.dragStart || state.dragIds.length > 0) return;
       if ((Date.now() - state.lastCreateAt) < 150) return;
 
@@ -6254,9 +6870,13 @@ const definition = {
         flipSelection,
         duplicateSelection,
         deleteSelection,
+        mergeSelectedRooms,
         toggleDoorSwing,
         finalizeLine,
         cancelLineDraft,
+        finalizeRoomPoly,
+        cancelRoomPolyDraft,
+        undoRoomPolyPoint,
         nudgeSelection,
         groupSelection,
         ungroupSelection,
@@ -6268,10 +6888,15 @@ const definition = {
         copySelection,
         pasteSelection,
         reorderSelection,
+        setSpaceDown: (down) => {
+          state.spaceDown = Boolean(down);
+          board.classList.toggle('floorplan-space-panning', Boolean(down));
+        },
         tempSelectStart: () => { if (!state.tempTool) { state.previousTool = state.tool; state.tempTool = 'select'; setTool('select'); } },
         tempSelectEnd: () => { if (state.tempTool) { const prev = state.previousTool || 'wall'; state.tempTool = null; state.previousTool = null; setTool(prev); } },
         deselect: () => clearSelection(),
         hasLineDraft: () => Boolean(state.lineDraft),
+        hasRoomPolyDraft: () => Boolean(state.roomPolyDraft),
         hasSelection: () => state.selectedIds.size > 0,
       };
       if (!window.__WAYMARK_FLOORPLAN_UNDO_BOUND__) {
@@ -6281,17 +6906,14 @@ const definition = {
           const key = String(event.key || '').toLowerCase();
           const activeBoard = document.querySelector('.floorplan-board');
           if (!activeBoard) return;
+          const keyApi = window.__WAYMARK_FLOORPLAN_KEY_API__;
           if (tag === 'input' || tag === 'textarea' || (target && target.isContentEditable)) {
-            if (key === ' ' && state.spaceDown) {
-              state.spaceDown = false;
-              activeBoard.classList.remove('floorplan-space-panning');
-            }
+            if (key === ' ') keyApi?.setSpaceDown?.(false);
             return;
           }
-          if (key === ' ') { state.spaceDown = true; activeBoard.classList.add('floorplan-space-panning'); event.preventDefault(); return; }
+          if (key === ' ') { keyApi?.setSpaceDown?.(true); event.preventDefault(); return; }
 
           const undoApi = window.__WAYMARK_FLOORPLAN_UNDO_API__;
-          const keyApi = window.__WAYMARK_FLOORPLAN_KEY_API__;
 
           if ((event.ctrlKey || event.metaKey) && key === 'z') {
             if (!undoApi) return;
@@ -6369,17 +6991,26 @@ const definition = {
             event.preventDefault();
             keyApi.flipSelection(event.shiftKey ? 'v' : 'h');
           } else if (key === 'delete' || key === 'backspace') {
-            if (keyApi.hasSelection()) {
+            if (key === 'backspace' && keyApi.hasRoomPolyDraft?.()) {
+              event.preventDefault();
+              keyApi.undoRoomPolyPoint();
+            } else if (keyApi.hasSelection()) {
               event.preventDefault();
               keyApi.deleteSelection();
             }
           } else if (key === 'enter') {
-            if (keyApi.hasLineDraft()) {
+            if (keyApi.hasRoomPolyDraft?.()) {
+              event.preventDefault();
+              keyApi.finalizeRoomPoly();
+            } else if (keyApi.hasLineDraft()) {
               event.preventDefault();
               keyApi.finalizeLine(false);
             }
           } else if (key === 'escape') {
-            if (keyApi.hasLineDraft()) {
+            if (keyApi.hasRoomPolyDraft?.()) {
+              event.preventDefault();
+              keyApi.cancelRoomPolyDraft();
+            } else if (keyApi.hasLineDraft()) {
               event.preventDefault();
               keyApi.cancelLineDraft();
             } else if (keyApi.hasSelection()) {
@@ -6390,9 +7021,12 @@ const definition = {
         });
         window.addEventListener('keyup', (event) => {
           const key = String(event.key || '').toLowerCase();
-          if (key === ' ') { state.spaceDown = false; board.classList.remove('floorplan-space-panning'); }
-          if (key !== 'alt') return;
           const keyApi = window.__WAYMARK_FLOORPLAN_KEY_API__;
+          if (key === ' ') {
+            keyApi?.setSpaceDown?.(false);
+            document.querySelector('.floorplan-board')?.classList.remove('floorplan-space-panning');
+          }
+          if (key !== 'alt') return;
           keyApi?.tempSelectEnd();
         });
         window.__WAYMARK_FLOORPLAN_UNDO_BOUND__ = true;
@@ -6417,9 +7051,12 @@ const definition = {
     let pinch = null;
     function abortInteractionForGesture() {
       state.preview = null;
+      state.panning = null;
       state.dragStart = null;
       state.dragIds = [];
       state.dragOrigins = null;
+      state.dragMoved = false;
+      state.dragUndoPending = false;
       state.marquee = null;
       state.resizeDrag = null;
       state.vertexDrag = null;
@@ -6491,6 +7128,11 @@ const definition = {
     /* Double-click: finish an open line (row 23), delete a vertex (row 25),
        or jump to a wall's Length field (row 28). */
     svg.addEventListener('dblclick', (event) => {
+      if (state.tool === 'room-poly' && state.roomPolyDraft && state.roomPolyDraft.points.length >= 3) {
+        event.preventDefault();
+        finalizeRoomPoly();
+        return;
+      }
       if (state.tool === 'line' && state.lineDraft && state.lineDraft.points.length >= 2) {
         event.preventDefault();
         finalizeLine(false);
@@ -6549,16 +7191,6 @@ const definition = {
         name: String(l.name), visible: l.visible !== false, locked: Boolean(l.locked),
       }));
     }
-    const export3dJpegButton = board.querySelector('.floorplan-export-3d-jpeg');
-    const export3dPdfButton = board.querySelector('.floorplan-export-3d-pdf');
-    if (export3dJpegButton) {
-      export3dJpegButton.onclick = export3dJpeg;
-      export3dJpegButton.onpointerdown = export3dJpeg;
-    }
-    if (export3dPdfButton) {
-      export3dPdfButton.onclick = export3dPdf;
-      export3dPdfButton.onpointerdown = export3dPdf;
-    }
     reconcileCustomLayers();
     renderCustomLayerList();
     applyControlLabels();
@@ -6604,7 +7236,7 @@ const definition = {
     }
     scaleBar.append(svgEl('text', { x: barX, y: barY - 9, className: 'floorplan-dimension-text', 'text-anchor': 'start' }, ['0']));
     scaleBar.append(svgEl('text', { x: barX + barLen + 6, y: barY + 4, className: 'floorplan-dimension-text', 'text-anchor': 'start' }, ['5 ft']));
-    scaleBar.append(svgEl('text', { x: 920, y: barY + 4, className: 'floorplan-dimension-text', 'text-anchor': 'end' }, ['Snap: 1 ft · Grid: 4 ft']));
+    scaleBar.append(svgEl('text', { x: 920, y: barY + 4, className: 'floorplan-dimension-text floorplan-scale-status', 'text-anchor': 'end' }, ['Snap: 1 ft · Grid: 4 ft']));
     svg.append(scaleBar);
 
     container.append(board);

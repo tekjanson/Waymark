@@ -896,6 +896,7 @@ test('feature 2 space drag pans an unbounded dynamic grid', async ({ page }) => 
   await page.keyboard.up('Space');
   const after = await svg.getAttribute('viewBox');
   expect(after).toBeTruthy();
+  expect(after).not.toBe(before);
   expect(await page.locator('.floorplan-grid-line[data-dynamic-grid="true"]').count()).toBeGreaterThan(20);
 });
 
@@ -1789,4 +1790,174 @@ test('room grouped with wall can be labeled and edited without ungrouping', asyn
   await ceilHInput.press('Enter');
   await page.click('.floorplan-ceiling-toggle');
   await expect(page.locator('.floorplan-room-ceiling-badge').first()).toContainText('11');
+});
+
+async function worldToScreen(page, wx, wy) {
+  return page.locator('.floorplan-svg').evaluate((svg, pt) => {
+    const p = svg.createSVGPoint();
+    p.x = pt.wx;
+    p.y = pt.wy;
+    const screen = p.matrixTransform(svg.getScreenCTM());
+    return { x: screen.x, y: screen.y };
+  }, { wx, wy });
+}
+
+test('room-poly tool draws an L-shaped room with accurate area, auto-walls, and 3D render', async ({ page }) => {
+  await openPlan(page);
+  await page.click('.floorplan-clear-guard-btn');
+  await page.click('.floorplan-clear-confirm');
+  await expect(page.locator('.floorplan-room')).toHaveCount(0);
+
+  await selectTool(page, 'room-poly');
+  await expect(page.locator('.floorplan-room-poly-toolbar')).toBeVisible();
+
+  const corners = [
+    [120, 120],
+    [320, 120],
+    [320, 220],
+    [220, 220],
+    [220, 320],
+    [120, 320],
+  ];
+  for (const [wx, wy] of corners) {
+    const p = await worldToScreen(page, wx, wy);
+    await page.mouse.click(p.x, p.y);
+  }
+  const startScreen = await worldToScreen(page, 120, 120);
+  await page.mouse.click(startScreen.x, startScreen.y);
+
+  const polyRoom = page.locator('polygon.floorplan-room.floorplan-room-poly');
+  await expect(polyRoom).toHaveCount(1);
+  await expect(polyRoom).toHaveAttribute('data-room-corners', '6');
+  // L-shape area: 20x10 + 10x10 = 300 sq ft
+  await expect(page.locator('.floorplan-room-label-sub').first()).toContainText('300 sq ft');
+
+  await page.click('.floorplan-auto-wall-btn');
+  await expect(page.locator('.floorplan-wall')).toHaveCount(6);
+
+  await page.click('.floorplan-3d-view-btn');
+  await expect(page.locator('.floorplan-3d-svg .floorplan-3d-room')).toHaveCount(1);
+  await expect(page.locator('.floorplan-3d-svg .floorplan-3d-room-sqft')).toContainText('300 sq ft');
+});
+
+test('rectangular room converts to editable corners to add and delete vertices', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  await page.locator('.floorplan-room').first().click({ position: { x: 14, y: 14 } });
+  await page.click('.floorplan-insp-edit-corners');
+
+  const polyRoom = page.locator('polygon.floorplan-room.floorplan-room-poly').first();
+  await expect(polyRoom).toHaveCount(1);
+  await expect(polyRoom).toHaveAttribute('data-room-corners', '4');
+
+  const mid0 = page.locator('.floorplan-vertex-mid[data-floorplan-handle="mid-0"]').first();
+  const mBox = await mid0.boundingBox();
+  if (!mBox) throw new Error('Midpoint handle not visible');
+  await page.mouse.move(mBox.x + mBox.width / 2, mBox.y + mBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mBox.x + mBox.width / 2, mBox.y + mBox.height / 2 + 40, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(polyRoom).toHaveAttribute('data-room-corners', '5');
+
+  const vtx1 = page.locator('.floorplan-vertex-handle[data-floorplan-handle="vtx-1"]').first();
+  await vtx1.click({ button: 'right' });
+  await expect(polyRoom).toHaveAttribute('data-room-corners', '4');
+});
+
+test('merge rooms combines touching rooms into one polygon, cleans interior wall, and supports undo', async ({ page }) => {
+  await openPlan(page);
+  await page.click('.floorplan-clear-guard-btn');
+  await page.click('.floorplan-clear-confirm');
+
+  await selectTool(page, 'room');
+  // Room A: (160, 140) -> (280, 240) [12x10 = 120 sq ft]
+  let a0 = await worldToScreen(page, 160, 140);
+  let a1 = await worldToScreen(page, 280, 240);
+  await page.mouse.move(a0.x, a0.y);
+  await page.mouse.down();
+  await page.mouse.move(a1.x, a1.y, { steps: 6 });
+  await page.mouse.up();
+
+  // Room B: (280, 140) -> (380, 320) [10x18 = 180 sq ft], touching along x=280
+  let b0 = await worldToScreen(page, 280, 140);
+  let b1 = await worldToScreen(page, 380, 320);
+  await page.mouse.move(b0.x, b0.y);
+  await page.mouse.down();
+  await page.mouse.move(b1.x, b1.y, { steps: 6 });
+  await page.mouse.up();
+
+  // Disjoint Room C: (580, 140) -> (680, 240)
+  let c0 = await worldToScreen(page, 580, 140);
+  let c1 = await worldToScreen(page, 680, 240);
+  await page.mouse.move(c0.x, c0.y);
+  await page.mouse.down();
+  await page.mouse.move(c1.x, c1.y, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(page.locator('.floorplan-room')).toHaveCount(3);
+  await page.click('.floorplan-auto-wall-btn');
+  const wallsBefore = await page.locator('.floorplan-wall').count();
+
+  // Attempting to merge Room A + disjoint Room C should keep 3 rooms
+  await selectTool(page, 'select');
+  const pA = await worldToScreen(page, 210, 190);
+  const pB = await worldToScreen(page, 330, 220);
+  const pC = await worldToScreen(page, 630, 190);
+  await page.mouse.click(pA.x, pA.y);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(pC.x, pC.y);
+  await page.keyboard.up('Shift');
+  await expect(page.locator('.floorplan-insp-merge-rooms')).toBeVisible();
+  await page.click('.floorplan-insp-merge-rooms');
+  await expect(page.locator('.floorplan-room')).toHaveCount(3);
+
+  // Merge touching Room A + Room B into a single 6-corner L-shaped room (300 sq ft)
+  await page.mouse.click(pA.x, pA.y);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(pB.x, pB.y);
+  await page.keyboard.up('Shift');
+  await expect(page.locator('.floorplan-prop-merge-rooms')).toBeVisible();
+  await page.click('.floorplan-prop-merge-rooms');
+
+  await expect(page.locator('.floorplan-room')).toHaveCount(2);
+  const mergedPoly = page.locator('polygon.floorplan-room.floorplan-room-poly').first();
+  await expect(mergedPoly).toHaveAttribute('data-room-corners', '6');
+  await expect(page.locator('.floorplan-room-label-sub').first()).toContainText('300 sq ft');
+  expect(await page.locator('.floorplan-wall').count()).toBeLessThan(wallsBefore);
+
+  // Undo restores both separate rooms and the interior seam wall
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.floorplan-room')).toHaveCount(3);
+  await expect(page.locator('.floorplan-wall')).toHaveCount(wallsBefore);
+});
+
+test('snap pill updates scale bar and disables grid rounding when off', async ({ page }) => {
+  await openPlan(page);
+  const scaleStatus = page.locator('.floorplan-scale-status');
+  await expect(scaleStatus).toContainText('Snap: 1 ft');
+  await page.click('.floorplan-snap-pill');
+  await expect(scaleStatus).toContainText('Snap: 6 in');
+  await page.click('.floorplan-snap-pill');
+  await expect(scaleStatus).toContainText('Snap: 3 in');
+  await page.click('.floorplan-snap-pill');
+  await expect(page.locator('.floorplan-snap-pill')).toHaveText('Snap: Off');
+  await expect(scaleStatus).toContainText('Snap: Off');
+});
+
+test('duplicating a grouped selection gives the clones an independent groupId', async ({ page }) => {
+  await openPlan(page);
+  await selectTool(page, 'select');
+  await page.locator('.floorplan-room').nth(0).click({ position: { x: 14, y: 14 } });
+  await page.locator('.floorplan-room').nth(1).click({ modifiers: ['Shift'], position: { x: 14, y: 14 } });
+  await page.click('.floorplan-insp-group');
+
+  await page.keyboard.press('Control+d');
+  await expect.poll(async () => page.evaluate(() => {
+    const raw = localStorage.getItem('waymark_floorplan_draft_sheet-075');
+    if (!raw) return 0;
+    const items = JSON.parse(raw).items || [];
+    const gids = new Set(items.filter(it => it.groupId).map(it => it.groupId));
+    return gids.size;
+  })).toBe(2);
 });

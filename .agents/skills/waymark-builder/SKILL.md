@@ -266,7 +266,8 @@ Register in `api-client.js` and `tests/fixtures/folders.json`.
 
 ### 4.6 Running Tests
 ```bash
-npm test                                              # Full suite (E2E + unit)
+npm test                                              # Full suite (auto-routes to Pocket Cloud distributed runner from Pocket Cloud AGY)
+npm run test:local                                    # Force local Playwright only
 npx playwright test tests/e2e/{file}.spec.js          # Single file
 ```
 Run `npm test` from the project root. **ALL tests must pass** before marking QA.

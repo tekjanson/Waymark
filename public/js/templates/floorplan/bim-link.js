@@ -4,6 +4,18 @@
    ============================================================ */
 
 import { UNITS_PER_FOOT } from './symbols.js';
+import {
+  MIN_ROOM_W,
+  MIN_ROOM_H,
+  isPolygonRoom,
+  roomToPoints,
+  pointsBounds,
+  polygonAreaSqFt,
+  pointInPolygon,
+  pointDistanceToPolygon,
+  roomEdges,
+  roomLabelPoint,
+} from './room-geom.js';
 
 export const CEILING_STYLES = ['flat', 'vaulted', 'cathedral', 'tray', 'coffered', 'dropped', 'exposed'];
 export const MOUNT_SURFACES = ['floor', 'wall', 'ceiling'];
@@ -91,17 +103,18 @@ export function canvasEdgeCardinals(northAngle = 0) {
 }
 
 function getRoomBoxLocal(room) {
-  const w = Math.max(40, Number(room.width) || 120);
-  const h = Math.max(34, Number(room.height) || 80);
+  const b = pointsBounds(roomToPoints(room));
+  const w = Math.max(MIN_ROOM_W, b.width || 120);
+  const h = Math.max(MIN_ROOM_H, b.height || 80);
   return {
-    left: Number(room.x) || 0,
-    top: Number(room.y) || 0,
-    right: (Number(room.x) || 0) + w,
-    bottom: (Number(room.y) || 0) + h,
+    left: b.left,
+    top: b.top,
+    right: b.left + w,
+    bottom: b.top + h,
     width: w,
     height: h,
-    cx: (Number(room.x) || 0) + w / 2,
-    cy: (Number(room.y) || 0) + h / 2,
+    cx: b.left + w / 2,
+    cy: b.top + h / 2,
   };
 }
 
@@ -120,23 +133,23 @@ export function wallFacingDirection(wall, roomsOnFloor = [], northAngle = 0) {
   const my = (y1 + y2) / 2;
 
   // Point normal away from closest adjacent room center when attached to a room
-  let bestRoom = null;
+  let bestCenter = null;
   let bestDist = Infinity;
   for (const r of roomsOnFloor) {
     if (!r) continue;
-    const rb = getRoomBoxLocal(r);
-    const tol = 14;
-    if (mx >= rb.left - tol && mx <= rb.right + tol && my >= rb.top - tol && my <= rb.bottom + tol) {
-      const d = Math.hypot(mx - rb.cx, my - rb.cy);
+    const pts = roomToPoints(r);
+    if (pointDistanceToPolygon(mx, my, pts) <= 14) {
+      const lp = roomLabelPoint(r);
+      const d = Math.hypot(mx - lp.x, my - lp.y);
       if (d < bestDist) {
         bestDist = d;
-        bestRoom = rb;
+        bestCenter = lp;
       }
     }
   }
-  if (bestRoom) {
-    const outX = mx - bestRoom.cx;
-    const outY = my - bestRoom.cy;
+  if (bestCenter) {
+    const outX = mx - bestCenter.x;
+    const outY = my - bestCenter.y;
     if ((nx * outX) + (ny * outY) < 0) {
       nx = -nx;
       ny = -ny;
@@ -153,23 +166,23 @@ export function openingFacingDirection(opening, roomsOnFloor = [], northAngle = 
   let ny = -Math.cos(rad);
   const ox = Number(opening.x) || 0;
   const oy = Number(opening.y) || 0;
-  let bestRoom = null;
+  let bestCenter = null;
   let bestDist = Infinity;
   for (const r of roomsOnFloor) {
     if (!r) continue;
-    const rb = getRoomBoxLocal(r);
-    const tol = 16;
-    if (ox >= rb.left - tol && ox <= rb.right + tol && oy >= rb.top - tol && oy <= rb.bottom + tol) {
-      const d = Math.hypot(ox - rb.cx, oy - rb.cy);
+    const pts = roomToPoints(r);
+    if (pointDistanceToPolygon(ox, oy, pts) <= 16) {
+      const lp = roomLabelPoint(r);
+      const d = Math.hypot(ox - lp.x, oy - lp.y);
       if (d < bestDist) {
         bestDist = d;
-        bestRoom = rb;
+        bestCenter = lp;
       }
     }
   }
-  if (bestRoom) {
-    const outX = ox - bestRoom.cx;
-    const outY = oy - bestRoom.cy;
+  if (bestCenter) {
+    const outX = ox - bestCenter.x;
+    const outY = oy - bestCenter.y;
     if ((nx * outX) + (ny * outY) < 0) {
       nx = -nx;
       ny = -ny;
@@ -181,24 +194,18 @@ export function openingFacingDirection(opening, roomsOnFloor = [], northAngle = 
 /** Determine which exterior cardinal directions a room faces (edges not bordered by another room). */
 export function roomCardinalFacings(room, roomsOnFloor = [], northAngle = 0) {
   if (!room) return [];
-  const box = getRoomBoxLocal(room);
-  const tol = 16;
-  const others = (roomsOnFloor || []).filter(r => r && String(r.id) !== String(room.id)).map(getRoomBoxLocal);
-
-  const overlapSpan = (a1, a2, b1, b2) => Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
-  const hasNeighborOn = (edge) => others.some((ob) => {
-    if (edge === 'top') return Math.abs(ob.bottom - box.top) <= tol && overlapSpan(box.left, box.right, ob.left, ob.right) >= 16;
-    if (edge === 'bottom') return Math.abs(ob.top - box.bottom) <= tol && overlapSpan(box.left, box.right, ob.left, ob.right) >= 16;
-    if (edge === 'left') return Math.abs(ob.right - box.left) <= tol && overlapSpan(box.top, box.bottom, ob.top, ob.bottom) >= 16;
-    if (edge === 'right') return Math.abs(ob.left - box.right) <= tol && overlapSpan(box.top, box.bottom, ob.top, ob.bottom) >= 16;
-    return false;
-  });
-
+  const others = (roomsOnFloor || [])
+    .filter(r => r && String(r.id) !== String(room.id))
+    .map(r => roomToPoints(r));
   const dirs = [];
-  if (!hasNeighborOn('top')) dirs.push(vectorToCardinal(0, -1, northAngle).label);
-  if (!hasNeighborOn('right')) dirs.push(vectorToCardinal(1, 0, northAngle).label);
-  if (!hasNeighborOn('bottom')) dirs.push(vectorToCardinal(0, 1, northAngle).label);
-  if (!hasNeighborOn('left')) dirs.push(vectorToCardinal(-1, 0, northAngle).label);
+  for (const e of roomEdges(room)) {
+    const tx = ((e.x1 + e.x2) * 0.5) + (e.nx * 8);
+    const ty = ((e.y1 + e.y2) * 0.5) + (e.ny * 8);
+    const blocked = others.some(pts => pointInPolygon(tx, ty, pts));
+    if (!blocked) {
+      dirs.push(vectorToCardinal(e.nx, e.ny, northAngle).label);
+    }
+  }
   return Array.from(new Set(dirs));
 }
 
@@ -328,9 +335,9 @@ export function resolveContainingRoom(item, items = []) {
   let best = null;
   let bestArea = Infinity;
   for (const r of rooms) {
-    const b = getRoomBoxLocal(r);
-    if (ix >= b.left && ix <= b.right && iy >= b.top && iy <= b.bottom) {
-      const area = b.width * b.height;
+    const pts = roomToPoints(r);
+    if (pointInPolygon(ix, iy, pts)) {
+      const area = polygonAreaSqFt(r, UNITS_PER_FOOT);
       if (area < bestArea) {
         bestArea = area;
         best = r;
@@ -341,10 +348,11 @@ export function resolveContainingRoom(item, items = []) {
     // 2. Margin check (within 12 units of perimeter for wall-mounted items)
     let bestDist = Infinity;
     for (const r of rooms) {
-      const b = getRoomBoxLocal(r);
-      const tol = 12;
-      if (ix >= b.left - tol && ix <= b.right + tol && iy >= b.top - tol && iy <= b.bottom + tol) {
-        const d = Math.hypot(ix - b.cx, iy - b.cy);
+      const pts = roomToPoints(r);
+      const dEdge = pointDistanceToPolygon(ix, iy, pts);
+      if (dEdge <= 12) {
+        const lp = roomLabelPoint(r);
+        const d = Math.hypot(ix - lp.x, iy - lp.y);
         if (d < bestDist) {
           bestDist = d;
           best = r;
@@ -490,8 +498,10 @@ export function buildBimSeedGraph(state, { sheetId = '', sheetTitle = '', kgNode
     const text = `${it.type || ''} ${it.label || ''}`.toLowerCase();
 
     if (kind === 'room') {
-      const wFt = round2(Math.max(60, Number(it.width) || 120) / UNITS_PER_FOOT);
-      const hFt = round2(Math.max(40, Number(it.height) || 80) / UNITS_PER_FOOT);
+      const pts = roomToPoints(it);
+      const b = pointsBounds(pts);
+      const wFt = round2(Math.max(MIN_ROOM_W, b.width || 120) / UNITS_PER_FOOT);
+      const hFt = round2(Math.max(MIN_ROOM_H, b.height || 80) / UNITS_PER_FOOT);
       const facings = roomCardinalFacings(it, floorRooms, northAngle);
       const kgMatch = matchKgNodeForItem(it, kgNodes);
       const ceilingHeightFt = getRoomCeilingHeightFt(it, defaultWallHeightFt);
@@ -499,22 +509,26 @@ export function buildBimSeedGraph(state, { sheetId = '', sheetTitle = '', kgNode
       const roomSlug = it.kgNodeId
         ? String(it.kgNodeId).replace(/^room:/, '')
         : (kgMatch?.node?.attrs?.roomId || slugifyId(it.label || it.id));
-      rooms.push({
+      const roomObj = {
         id: String(it.id),
         floor: fl,
         label: String(it.label || '').trim() || 'Room',
         roomId: roomSlug,
         kgNodeId: it.kgNodeId || kgMatch?.node?.id || (roomSlug ? `room:${roomSlug}` : null),
-        xFt: round2((Number(it.x) || 0) / UNITS_PER_FOOT),
-        yFt: round2((Number(it.y) || 0) / UNITS_PER_FOOT),
+        xFt: round2(b.left / UNITS_PER_FOOT),
+        yFt: round2(b.top / UNITS_PER_FOOT),
         widthFt: wFt,
         heightFt: hFt,
-        areaSqFt: Math.round(wFt * hFt),
+        areaSqFt: Math.round(polygonAreaSqFt(it, UNITS_PER_FOOT)),
         ceilingHeightFt,
         ceilingStyle,
         ceilingMaterial: it.ceilingMaterial || 'drywall',
         exteriorFacings: facings,
-      });
+      };
+      if (isPolygonRoom(it)) {
+        roomObj.polygonFt = pts.map(p => [round2(p.x / UNITS_PER_FOOT), round2(p.y / UNITS_PER_FOOT)]);
+      }
+      rooms.push(roomObj);
       if (it.kgNodeId || kgMatch?.node?.id) {
         links.push({
           fromItemId: String(it.id),
