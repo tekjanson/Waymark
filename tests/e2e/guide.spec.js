@@ -134,3 +134,43 @@ test('guide renders hardware assembly BOM, warning, visual link, checklist, and 
   expect(records.some(r => r.value === '[x] Seat GND | [ ] Seat VIN')).toBe(true);
   expect(records.some(r => r.value === 'Done')).toBe(true);
 });
+
+test('guide renders dark surface under data-wm-palette="1" without mobile overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await setupApp(page);
+  await navigateToSheet(page, 'sheet-049');
+  await page.waitForSelector('.guide-card', { timeout: 5_000 });
+
+  await page.evaluate(async () => {
+    document.documentElement.setAttribute('data-wm-palette', '1');
+    const mod = await import('/js/templates/guide/index.js');
+    const host = document.getElementById('template-container') || document.querySelector('.guide-card').parentElement;
+    const headers = ['Guide', 'Slide', 'Objective', 'Instruction', 'Visual', 'Duration', 'Status', 'Parts', 'Checklist', 'Warning'];
+    const cols = mod.default.columns(headers.map(h => h.toLowerCase()));
+    mod.default.render(host, [
+      ['Hardware Deck', 'Wire Layer 1', 'Route power rails cleanly', 'Press jumpers flush into channels.', 'Layer 1 Blueprint | https://example.com/cad', '5 min', 'In Progress', 'ESP32 | 22 AWG | 100kΩ', '[ ] Seat GND | [ ] Seat VIN', 'Verify polarity first'],
+    ], cols);
+  });
+
+  const stageBgRgb = await page.evaluate(() => {
+    const el = document.querySelector('.guide-stage-frame');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = getComputedStyle(el).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+  });
+  expect(stageBgRgb[0]).toBeLessThan(64);
+  expect(stageBgRgb[1]).toBeLessThan(64);
+  expect(stageBgRgb[2]).toBeLessThan(64);
+
+  const overflows = await page.evaluate(() => {
+    const bad = [];
+    document.querySelectorAll('.guide-card *').forEach((n) => {
+      if (n.getBoundingClientRect().right > window.innerWidth + 2) bad.push(n.className || n.tagName);
+    });
+    return bad;
+  });
+  expect(overflows).toHaveLength(0);
+});

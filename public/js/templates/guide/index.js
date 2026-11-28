@@ -158,19 +158,20 @@ const definition = {
         rail.innerHTML = '';
         for (let i = 0; i < deck.slides.length; i++) {
           const slide = deck.slides[i];
+          const statusKey = guideStatusKey(slide.statusKey);
           const doneCount = (slide.checks || []).filter(c => c.done).length;
           const checkMeta = slide.checks && slide.checks.length ? ` · ${doneCount}/${slide.checks.length}✓` : '';
           rail.append(el('button', {
             type: 'button',
-            className: `guide-thumb ${i === activeIndex ? 'active' : ''}`,
+            className: `guide-thumb guide-thumb-${statusKey} ${i === activeIndex ? 'active' : ''}`,
             dataset: { slideIndex: String(i) },
           }, [
-            el('span', { className: 'guide-thumb-index' }, [`${i + 1}`]),
+            el('span', { className: 'guide-thumb-index' }, [statusKey === 'done' ? '✓' : `${i + 1}`]),
             el('span', { className: 'guide-thumb-copy' }, [
               el('span', { className: 'guide-thumb-title' }, [slide.title]),
               el('span', { className: 'guide-thumb-excerpt' }, [`${slideExcerpt(slide.instruction)}${checkMeta}`]),
             ]),
-            el('span', { className: `guide-thumb-status guide-status-${guideStatusKey(slide.statusKey)}` }, [guideStatusLabel(slide.statusKey)]),
+            el('span', { className: `guide-thumb-status guide-status-${statusKey}` }, [guideStatusLabel(slide.statusKey)]),
           ]));
         }
 
@@ -192,11 +193,12 @@ const definition = {
         );
 
         const visualInfo = parseVisualCue(activeSlide.visual);
+        const hasVisualMedia = Boolean(visualInfo.imageUrl || visualInfo.linkUrl);
         const meta = el('div', { className: 'guide-slide-meta' });
         if (cols.objective >= 0) {
           meta.append(editableCell('span', { className: 'guide-meta-chip guide-objective' }, activeSlide.objective || 'Clarify the desired outcome', activeSlide.rowIndex, cols.objective));
         }
-        if (cols.visual >= 0) {
+        if (cols.visual >= 0 && !hasVisualMedia) {
           meta.append(editableCell('span', { className: 'guide-meta-chip guide-visual-cue' }, visualInfo.text || 'Add a visual cue', activeSlide.rowIndex, cols.visual));
         }
         if (cols.duration >= 0) {
@@ -241,15 +243,17 @@ const definition = {
           stageFrame.append(vPanel);
         }
 
-        stageFrame.append(
+        stageFrame.append(el('div', { className: 'guide-section-wrap' }, [
+          el('span', { className: 'guide-section-label' }, ['Instructions']),
           cols.instruction >= 0
             ? textareaCell('div', { className: 'guide-instruction' }, activeSlide.instruction || 'Add speaker notes, directions, or detail for this slide.', activeSlide.rowIndex, cols.instruction)
             : el('div', { className: 'guide-instruction' }, [activeSlide.instruction || 'Add speaker notes, directions, or detail for this slide.']),
-        );
+        ]));
 
         if (activeSlide.checks && activeSlide.checks.length) {
+          const doneChecks = activeSlide.checks.filter(c => c.done).length;
           const checksBox = el('div', { className: 'guide-checklist' }, [
-            el('span', { className: 'guide-section-label' }, ['Step Verification Checklist']),
+            el('span', { className: 'guide-section-label' }, [`Step Verification · ${doneChecks}/${activeSlide.checks.length}`]),
           ]);
           activeSlide.checks.forEach((chk, idx) => {
             const input = el('input', Object.assign({ type: 'checkbox', className: 'guide-check-input' }, chk.done ? { checked: true } : {}));
