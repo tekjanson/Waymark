@@ -174,3 +174,24 @@ test('hardware assembly helpers parse parts, checks, visuals, and totals', async
   expect(result.bom).toEqual(['ESP32', '22 AWG', 'KY-040']);
   expect(result.totalMins).toBe(20);
 });
+
+test('parseVisualCue handles Drive URLs and dual image + external link pairs', async ({ page }) => {
+  await setupApp(page);
+  const res = await page.evaluate(async () => {
+    const { parseVisualCue } = await import('/js/templates/guide/helpers.js');
+    return {
+      driveFile: parseVisualCue('Layer 1 | https://drive.google.com/file/d/abc123XYZ/view?usp=sharing'),
+      dual: parseVisualCue('Layer 1 Blueprint | https://drive.google.com/thumbnail?id=abc123XYZ&sz=w1280 | http://pocket-cloud.local:8080/cad-studio/'),
+    };
+  });
+  expect(res.driveFile).toEqual({
+    text: 'Layer 1',
+    imageUrl: 'https://drive.google.com/thumbnail?id=abc123XYZ&sz=w1280',
+    linkUrl: 'https://drive.google.com/thumbnail?id=abc123XYZ&sz=w1280',
+  });
+  expect(res.dual).toEqual({
+    text: 'Layer 1 Blueprint',
+    imageUrl: 'https://drive.google.com/thumbnail?id=abc123XYZ&sz=w1280',
+    linkUrl: 'http://pocket-cloud.local:8080/cad-studio/',
+  });
+});

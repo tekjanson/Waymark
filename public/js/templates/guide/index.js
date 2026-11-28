@@ -26,6 +26,31 @@ import {
 
 const _activeSlides = new Map();
 
+function openVisualLightbox(src, title) {
+  document.querySelector('.guide-lightbox')?.remove();
+  const closeBtn = el('button', { type: 'button', className: 'guide-lightbox-close', 'aria-label': 'Close diagram' }, ['✕']);
+  const overlay = el('div', { className: 'guide-lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Assembly diagram' }, [
+    el('div', { className: 'guide-lightbox-bar' }, [
+      el('span', { className: 'guide-lightbox-title' }, [title || 'Assembly Diagram']),
+      closeBtn,
+    ]),
+    el('img', { className: 'guide-lightbox-img', src, alt: title || 'Assembly Diagram' }),
+  ]);
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (ev) => {
+    if (ev.key === 'Escape') close();
+  };
+  closeBtn.addEventListener('click', close);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) close();
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.append(overlay);
+}
+
 const definition = {
   name: 'Instruction Guide',
   icon: '🪴',
@@ -220,19 +245,26 @@ const definition = {
           stageFrame.append(warnNode);
         }
 
-        if (activeSlide.parts && activeSlide.parts.length) {
-          stageFrame.append(el('div', { className: 'guide-parts-wrap' }, [
-            el('span', { className: 'guide-section-label' }, ['Parts & Tools']),
-            el('div', { className: 'guide-parts-bar' }, activeSlide.parts.map(p => el('span', { className: 'guide-part-pill' }, [p]))),
-          ]));
-        }
-
         if (visualInfo.imageUrl || visualInfo.linkUrl) {
           const vPanel = el('div', { className: 'guide-visual-panel' });
           if (visualInfo.imageUrl) {
-            vPanel.append(el('img', { className: 'guide-visual-img', src: visualInfo.imageUrl, alt: visualInfo.text || activeSlide.title, loading: 'lazy' }));
+            const imgBtn = el('button', {
+              type: 'button',
+              className: 'guide-visual-zoom-btn',
+              'aria-label': `Zoom ${visualInfo.text || activeSlide.title}`,
+            }, [
+              el('img', { className: 'guide-visual-img', src: visualInfo.imageUrl, alt: visualInfo.text || activeSlide.title, loading: 'lazy' }),
+            ]);
+            imgBtn.addEventListener('click', () => openVisualLightbox(visualInfo.imageUrl, `${activeSlide.title} — ${visualInfo.text || 'Diagram'}`));
+            vPanel.append(el('figure', { className: 'guide-visual-figure' }, [
+              imgBtn,
+              el('figcaption', { className: 'guide-visual-caption' }, [
+                el('span', {}, [visualInfo.text || 'Assembly Diagram']),
+                el('span', { className: 'guide-visual-zoom-hint' }, ['Tap to zoom ⤢']),
+              ]),
+            ]));
           }
-          if (visualInfo.linkUrl) {
+          if (visualInfo.linkUrl && (!visualInfo.imageUrl || visualInfo.linkUrl !== visualInfo.imageUrl)) {
             vPanel.append(el('a', {
               className: 'guide-visual-link',
               href: visualInfo.linkUrl,
@@ -241,6 +273,13 @@ const definition = {
             }, [`Open ${visualInfo.text || 'Reference'} ↗`]));
           }
           stageFrame.append(vPanel);
+        }
+
+        if (activeSlide.parts && activeSlide.parts.length) {
+          stageFrame.append(el('div', { className: 'guide-parts-wrap' }, [
+            el('span', { className: 'guide-section-label' }, ['Parts & Tools']),
+            el('div', { className: 'guide-parts-bar' }, activeSlide.parts.map(p => el('span', { className: 'guide-part-pill' }, [p]))),
+          ]));
         }
 
         stageFrame.append(el('div', { className: 'guide-section-wrap' }, [

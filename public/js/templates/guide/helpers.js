@@ -90,29 +90,56 @@ function serializeCheckItems(items) {
     .map(item => `${item.done ? '[x]' : '[ ]'} ${String(item.label || '').trim()}`)
     .join(' | ');
 }
+function normalizeGuideImageUrl(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  const fileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (fileMatch) return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w1280`;
+  const ucMatch = url.match(/drive\.google\.com\/(?:uc|open)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+  if (ucMatch) return `https://drive.google.com/thumbnail?id=${ucMatch[1]}&sz=w1280`;
+  return url;
+}
+function isGuideImageUrl(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return false;
+  return /\.(png|jpe?g|webp|gif|svg)(?:\?.*)?$/i.test(url)
+    || /\/files\/preview\.png/i.test(url)
+    || /drive\.google\.com\/(?:thumbnail|uc|file\/d\/|open\?)/i.test(url)
+    || /^https?:\/\/lh[0-9]*\.googleusercontent\.com\//i.test(url);
+}
 function parseVisualCue(raw) {
   const value = (raw || '').trim();
   if (!value) return { text: '', imageUrl: '', linkUrl: '' };
   const parts = value.split('|').map(s => s.trim()).filter(Boolean);
-  let url = '';
+  let imageUrl = '';
+  let extLinkUrl = '';
   const textParts = [];
   for (const part of parts) {
     const urlMatch = part.match(/https?:\/\/\S+/i);
-    if (!url && urlMatch && part === urlMatch[0]) {
-      url = urlMatch[0];
+    if (urlMatch && part === urlMatch[0]) {
+      const candidate = urlMatch[0];
+      if (isGuideImageUrl(candidate)) {
+        if (!imageUrl) imageUrl = normalizeGuideImageUrl(candidate);
+      } else if (!extLinkUrl) {
+        extLinkUrl = candidate;
+      }
     } else {
       textParts.push(part);
     }
   }
-  if (!url) {
+  if (!imageUrl && !extLinkUrl) {
     const inlineMatch = value.match(/https?:\/\/\S+/i);
-    if (inlineMatch) url = inlineMatch[0];
+    if (inlineMatch) {
+      const candidate = inlineMatch[0];
+      if (isGuideImageUrl(candidate)) imageUrl = normalizeGuideImageUrl(candidate);
+      else extLinkUrl = candidate;
+    }
   }
-  const isImage = Boolean(url && (/\.(png|jpe?g|webp|gif|svg)(?:\?.*)?$/i.test(url) || /\/files\/preview\.png/i.test(url)));
+  const hasUrl = Boolean(imageUrl || extLinkUrl);
   return {
-    text: textParts.join(' · ') || (url ? 'Reference Diagram' : value),
-    imageUrl: isImage ? url : '',
-    linkUrl: url && !isImage ? url : (isImage ? url : ''),
+    text: textParts.join(' · ') || (hasUrl ? 'Reference Diagram' : value),
+    imageUrl,
+    linkUrl: extLinkUrl || imageUrl || '',
   };
 }
 function collectDeckParts(slides) {

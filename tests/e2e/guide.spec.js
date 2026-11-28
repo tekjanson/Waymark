@@ -174,3 +174,38 @@ test('guide renders dark surface under data-wm-palette="1" without mobile overfl
   });
   expect(overflows).toHaveLength(0);
 });
+
+test('guide displays inline step diagram with tap-to-zoom lightbox and external link', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await setupApp(page);
+  await navigateToSheet(page, 'sheet-049');
+  await page.waitForSelector('.guide-card', { timeout: 5_000 });
+
+  await page.evaluate(async () => {
+    const mod = await import('/js/templates/guide/index.js');
+    const host = document.getElementById('template-container') || document.querySelector('.guide-card').parentElement;
+    const headers = ['Guide', 'Slide', 'Objective', 'Instruction', 'Visual', 'Duration', 'Status', 'Parts', 'Checklist', 'Warning'];
+    const cols = mod.default.columns(headers.map(h => h.toLowerCase()));
+    const imgUrl = `${window.location.origin}/assets/logo.svg`;
+    mod.default.render(host, [
+      ['Hardware Deck', 'Wire Layer 1', 'Route rails', 'Press GND jumper.', `Layer 1 Power | ${imgUrl} | https://example.com/cad`, '5 min', 'Ready', 'Layer 1', '[ ] Seated', ''],
+    ], cols);
+  });
+
+  await expect(page.locator('.guide-visual-figure .guide-visual-img')).toBeVisible();
+  await expect(page.locator('.guide-visual-link')).toHaveAttribute('href', 'https://example.com/cad');
+
+  await page.locator('.guide-visual-zoom-btn').click();
+  await expect(page.locator('.guide-lightbox')).toBeVisible();
+  await page.locator('.guide-lightbox-close').click();
+  await expect(page.locator('.guide-lightbox')).toHaveCount(0);
+
+  const overflows = await page.evaluate(() => {
+    const bad = [];
+    document.querySelectorAll('.guide-card *').forEach((n) => {
+      if (n.getBoundingClientRect().right > window.innerWidth + 2) bad.push(n.className || n.tagName);
+    });
+    return bad;
+  });
+  expect(overflows).toHaveLength(0);
+});
