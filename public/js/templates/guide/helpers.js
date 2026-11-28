@@ -58,6 +58,89 @@ function clampSlideIndex(index, total) {
   if (!Number.isFinite(index) || total <= 0) return 0;
   return Math.min(Math.max(index, 0), total - 1);
 }
+function parsePartsList(raw) {
+  const value = (raw || '').trim();
+  if (!value) return [];
+  const sep = /[;|\n]/.test(value) ? /[;|\n]+/ : /,+/;
+  return value.split(sep).map(s => s.trim()).filter(Boolean);
+}
+function parseCheckItems(raw) {
+  const value = (raw || '').trim();
+  if (!value) return [];
+  const sep = /[|\n;]/.test(value) ? /[|\n;]+/ : /\n+/;
+  return value.split(sep)
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const doneMatch = entry.match(/^(?:\[[xX]\]|[✓☑])\s*(.*)$/);
+      if (doneMatch) {
+        return { label: doneMatch[1].trim(), done: true };
+      }
+      const openMatch = entry.match(/^(?:\[\s*\]|[☐-])\s*(.*)$/);
+      if (openMatch) {
+        return { label: openMatch[1].trim(), done: false };
+      }
+      return { label: entry, done: false };
+    })
+    .filter(item => item.label);
+}
+function serializeCheckItems(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  return items
+    .map(item => `${item.done ? '[x]' : '[ ]'} ${String(item.label || '').trim()}`)
+    .join(' | ');
+}
+function parseVisualCue(raw) {
+  const value = (raw || '').trim();
+  if (!value) return { text: '', imageUrl: '', linkUrl: '' };
+  const parts = value.split('|').map(s => s.trim()).filter(Boolean);
+  let url = '';
+  const textParts = [];
+  for (const part of parts) {
+    const urlMatch = part.match(/https?:\/\/\S+/i);
+    if (!url && urlMatch && part === urlMatch[0]) {
+      url = urlMatch[0];
+    } else {
+      textParts.push(part);
+    }
+  }
+  if (!url) {
+    const inlineMatch = value.match(/https?:\/\/\S+/i);
+    if (inlineMatch) url = inlineMatch[0];
+  }
+  const isImage = Boolean(url && (/\.(png|jpe?g|webp|gif|svg)(?:\?.*)?$/i.test(url) || /\/files\/preview\.png/i.test(url)));
+  return {
+    text: textParts.join(' · ') || (url ? 'Reference Diagram' : value),
+    imageUrl: isImage ? url : '',
+    linkUrl: url && !isImage ? url : (isImage ? url : ''),
+  };
+}
+function collectDeckParts(slides) {
+  const seen = new Set();
+  const out = [];
+  for (const slide of slides || []) {
+    for (const part of slide.parts || []) {
+      const norm = part.toLowerCase();
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        out.push(part);
+      }
+    }
+  }
+  return out;
+}
+function deckTotalMinutes(slides) {
+  let total = 0;
+  let count = 0;
+  for (const slide of slides || []) {
+    const mins = parseDurationMinutes(slide.duration);
+    if (mins) {
+      total += mins;
+      count++;
+    }
+  }
+  return count > 0 ? total : null;
+}
 function buildGuideDecks(rows, cols) {
   const decks = [];
   const deckMap = new Map();
@@ -77,6 +160,9 @@ function buildGuideDecks(rows, cols) {
 
     const deck = deckMap.get(key);
     const statusRaw = safeCell(row, cols.status);
+    const partsRaw = safeCell(row, cols.parts ?? -1);
+    const checksRaw = safeCell(row, cols.checks ?? cols.checklist ?? -1);
+    const warning = safeCell(row, cols.warning ?? -1);
     deck.slides.push({
       row,
       originalIndex: i,
@@ -90,6 +176,11 @@ function buildGuideDecks(rows, cols) {
       durationLabel: formatDuration(safeCell(row, cols.duration)),
       statusRaw,
       statusKey: guideStatusKey(statusRaw),
+      partsRaw,
+      parts: parsePartsList(partsRaw),
+      checksRaw,
+      checks: parseCheckItems(checksRaw),
+      warning,
     });
   }
 
@@ -100,20 +191,28 @@ function summariseGuideDeck(slides) {
   for (const slide of slides) counts[guideStatusKey(slide.statusKey || slide.statusRaw)]++;
   const total = slides.length;
   const percent = total ? Math.round((counts.done / total) * 100) : 0;
+  const totalMinutes = deckTotalMinutes(slides);
+  const totalDurationLabel = totalMinutes ? formatDuration(`${totalMinutes} min`) : '';
   const summaryText = total
-    ? `${counts.done} done · ${counts.ready} ready · ${counts.progress} active`
+    ? `${counts.done} done · ${counts.ready} ready · ${counts.progress} active${totalDurationLabel ? ` · ~${totalDurationLabel}` : ''}`
     : 'No slides yet';
-  return { total, percent, counts, summaryText };
+  return { total, percent, counts, totalMinutes, totalDurationLabel, summaryText };
 }
 
 export {
   STATUS_STATES,
   buildGuideDecks,
   clampSlideIndex,
+  collectDeckParts,
+  deckTotalMinutes,
   formatDuration,
   guideStatusKey,
   guideStatusLabel,
+  parseCheckItems,
   parseDurationMinutes,
+  parsePartsList,
+  parseVisualCue,
+  serializeCheckItems,
   slideExcerpt,
   summariseGuideDeck,
 };

@@ -132,3 +132,45 @@ test('summariseGuideDeck counts statuses and completion', async ({ page }) => {
   expect(result.percent).toBe(25);
   expect(result.counts).toEqual({ draft: 1, progress: 1, ready: 1, done: 1 });
 });
+
+test('hardware assembly helpers parse parts, checks, visuals, and totals', async ({ page }) => {
+  await setupApp(page);
+  const result = await page.evaluate(async () => {
+    const {
+      parsePartsList,
+      parseCheckItems,
+      serializeCheckItems,
+      parseVisualCue,
+      collectDeckParts,
+      deckTotalMinutes,
+    } = await import('/js/templates/guide/helpers.js');
+    const checks = parseCheckItems('[x] Step A | [ ] Step B');
+    return {
+      parts: parsePartsList('ESP32 | 2x 100kΩ ; 22 AWG'),
+      checks,
+      serialized: serializeCheckItems(checks),
+      visualLink: parseVisualCue('3D View | http://pocket-cloud.local:8080/cad-studio/'),
+      visualImg: parseVisualCue('Board Render | http://localhost:3500/files/preview.png'),
+      bom: collectDeckParts([
+        { parts: ['ESP32', '22 AWG'] },
+        { parts: ['esp32', 'KY-040'] },
+      ]),
+      totalMins: deckTotalMinutes([{ duration: '5 min' }, { duration: '15 min' }]),
+    };
+  });
+  expect(result.parts).toEqual(['ESP32', '2x 100kΩ', '22 AWG']);
+  expect(result.checks).toEqual([{ label: 'Step A', done: true }, { label: 'Step B', done: false }]);
+  expect(result.serialized).toBe('[x] Step A | [ ] Step B');
+  expect(result.visualLink).toEqual({
+    text: '3D View',
+    imageUrl: '',
+    linkUrl: 'http://pocket-cloud.local:8080/cad-studio/',
+  });
+  expect(result.visualImg).toEqual({
+    text: 'Board Render',
+    imageUrl: 'http://localhost:3500/files/preview.png',
+    linkUrl: 'http://localhost:3500/files/preview.png',
+  });
+  expect(result.bom).toEqual(['ESP32', '22 AWG', 'KY-040']);
+  expect(result.totalMins).toBe(20);
+});

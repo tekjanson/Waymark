@@ -869,7 +869,10 @@
         "instruction",
         "visual",
         "duration",
-        "status"
+        "status",
+        "parts",
+        "checklist",
+        "warning"
       ],
       "interactive": true,
       "interactionType": "status-cycle",

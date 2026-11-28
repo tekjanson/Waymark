@@ -1,5 +1,5 @@
 /* ============================================================
-   templates/guide/index.js — Instruction guide slide deck
+   templates/guide/index.js — Instruction & hardware assembly guide
    ============================================================ */
 
 import {
@@ -15,8 +15,11 @@ import {
   STATUS_STATES,
   buildGuideDecks,
   clampSlideIndex,
+  collectDeckParts,
   guideStatusKey,
   guideStatusLabel,
+  parseVisualCue,
+  serializeCheckItems,
   slideExcerpt,
   summariseGuideDeck,
 } from './helpers.js';
@@ -29,7 +32,7 @@ const definition = {
   color: '#15803d',
   priority: 22,
   itemNoun: 'Slide',
-  defaultHeaders: ['Guide', 'Slide', 'Objective', 'Instruction', 'Visual', 'Duration', 'Status'],
+  defaultHeaders: ['Guide', 'Slide', 'Objective', 'Instruction', 'Visual', 'Duration', 'Status', 'Parts', 'Checklist', 'Warning'],
 
   detect(lower) {
     const hasGuide = lower.some(h => /^(guide|deck|playbook|workflow|lesson|module|process|task)/.test(h));
@@ -50,6 +53,9 @@ const definition = {
       visual: -1,
       duration: -1,
       status: -1,
+      parts: -1,
+      checks: -1,
+      warning: -1,
     };
     const used = () => Object.values(cols).filter(v => v >= 0);
 
@@ -60,19 +66,25 @@ const definition = {
     cols.visual = lower.findIndex((h, i) => !used().includes(i) && /^(visual|asset|demo|cue|illustration|media|callout)/.test(h));
     cols.duration = lower.findIndex((h, i) => !used().includes(i) && /^(duration|time|minutes|estimate|timing)/.test(h));
     cols.status = lower.findIndex((h, i) => !used().includes(i) && /^(status|state|progress|stage)/.test(h));
+    cols.parts = lower.findIndex((h, i) => !used().includes(i) && /^(parts?|materials?|bom|tools?|supplies|components?)/.test(h));
+    cols.checks = lower.findIndex((h, i) => !used().includes(i) && /^(check(?:s|list|points?)?|verify|verification|substeps?|tasks?)/.test(h));
+    cols.warning = lower.findIndex((h, i) => !used().includes(i) && /^(warn(?:ing)?s?|caution|safety|alert|tip|critical)/.test(h));
 
     return cols;
   },
 
   addRowFields(cols) {
     return [
-      { role: 'guide', label: 'Guide', colIndex: cols.guide, type: 'text', placeholder: 'Guide or task name' },
-      { role: 'slide', label: 'Slide', colIndex: cols.slide, type: 'text', placeholder: 'Slide headline', required: true },
-      { role: 'objective', label: 'Objective', colIndex: cols.objective, type: 'text', placeholder: 'What should the viewer do?' },
-      { role: 'instruction', label: 'Instruction', colIndex: cols.instruction, type: 'textarea', placeholder: 'Speaker notes or step details' },
-      { role: 'visual', label: 'Visual', colIndex: cols.visual, type: 'text', placeholder: 'Visual cue or prop' },
-      { role: 'duration', label: 'Duration', colIndex: cols.duration, type: 'text', placeholder: '2 min' },
+      { role: 'guide', label: 'Guide', colIndex: cols.guide, type: 'text', placeholder: 'Guide or section name' },
+      { role: 'slide', label: 'Slide', colIndex: cols.slide, type: 'text', placeholder: 'Step headline', required: true },
+      { role: 'objective', label: 'Objective', colIndex: cols.objective, type: 'text', placeholder: 'What should the builder achieve?' },
+      { role: 'instruction', label: 'Instruction', colIndex: cols.instruction, type: 'textarea', placeholder: 'Step-by-step instructions or wiring details' },
+      { role: 'visual', label: 'Visual', colIndex: cols.visual, type: 'text', placeholder: 'Diagram caption | https://...' },
+      { role: 'duration', label: 'Duration', colIndex: cols.duration, type: 'text', placeholder: '5 min' },
       { role: 'status', label: 'Status', colIndex: cols.status, type: 'select', options: ['Draft', 'In Progress', 'Ready', 'Done'], defaultValue: 'Draft' },
+      { role: 'parts', label: 'Parts', colIndex: cols.parts, type: 'text', placeholder: 'ESP32 | 2x 100kΩ | 22 AWG' },
+      { role: 'checks', label: 'Checklist', colIndex: cols.checks, type: 'text', placeholder: '[ ] Verify 3.3V | [ ] Check polarity' },
+      { role: 'warning', label: 'Warning', colIndex: cols.warning, type: 'text', placeholder: 'Safety or polarity callout' },
     ];
   },
 
@@ -88,12 +100,14 @@ const definition = {
     for (const deck of decks) {
       const card = el('section', { className: 'guide-card' });
       const summary = summariseGuideDeck(deck.slides);
-      const header = el('div', { className: 'guide-card-header' }, [
-        el('div', { className: 'guide-card-title-wrap' }, [
-          el('span', { className: 'guide-card-kicker' }, ['Instruction deck']),
-          el('h3', { className: 'guide-card-title' }, [deck.title]),
-          el('p', { className: 'guide-card-subtitle' }, [summary.summaryText]),
-        ]),
+      const allParts = collectDeckParts(deck.slides);
+
+      const bomToggleBtn = allParts.length
+        ? el('button', { type: 'button', className: 'guide-bom-toggle', 'aria-expanded': 'false' }, [`Parts / BOM (${allParts.length})`])
+        : null;
+
+      const headerRight = el('div', { className: 'guide-header-right' }, [
+        ...(bomToggleBtn ? [bomToggleBtn] : []),
         el('div', { className: 'guide-progress' }, [
           el('div', { className: 'guide-progress-bar' }, [
             el('div', { className: 'guide-progress-fill', style: { width: `${summary.percent}%` } }),
@@ -102,11 +116,34 @@ const definition = {
         ]),
       ]);
 
+      const header = el('div', { className: 'guide-card-header' }, [
+        el('div', { className: 'guide-card-title-wrap' }, [
+          el('span', { className: 'guide-card-kicker' }, ['Instruction deck']),
+          el('h3', { className: 'guide-card-title' }, [deck.title]),
+          el('p', { className: 'guide-card-subtitle' }, [summary.summaryText]),
+        ]),
+        headerRight,
+      ]);
+
+      const bomPanel = allParts.length
+        ? el('div', { className: 'guide-bom-panel hidden' }, [
+          el('span', { className: 'guide-bom-label' }, ['Required Parts & Tools:']),
+          el('div', { className: 'guide-parts-bar' }, allParts.map(p => el('span', { className: 'guide-part-pill' }, [p]))),
+        ])
+        : null;
+
+      if (bomToggleBtn && bomPanel) {
+        bomToggleBtn.addEventListener('click', () => {
+          const open = bomPanel.classList.toggle('hidden');
+          bomToggleBtn.setAttribute('aria-expanded', String(!open));
+        });
+      }
+
       const body = el('div', { className: 'guide-card-body' });
       const rail = el('div', { className: 'guide-rail' });
       const stage = el('div', { className: 'guide-stage' });
       body.append(rail, stage);
-      card.append(header, body);
+      card.append(header, ...(bomPanel ? [bomPanel] : []), body);
 
       const renderDeck = () => {
         const activeIndex = clampSlideIndex(_activeSlides.get(deck.id) ?? 0, deck.slides.length);
@@ -121,6 +158,8 @@ const definition = {
         rail.innerHTML = '';
         for (let i = 0; i < deck.slides.length; i++) {
           const slide = deck.slides[i];
+          const doneCount = (slide.checks || []).filter(c => c.done).length;
+          const checkMeta = slide.checks && slide.checks.length ? ` · ${doneCount}/${slide.checks.length}✓` : '';
           rail.append(el('button', {
             type: 'button',
             className: `guide-thumb ${i === activeIndex ? 'active' : ''}`,
@@ -129,7 +168,7 @@ const definition = {
             el('span', { className: 'guide-thumb-index' }, [`${i + 1}`]),
             el('span', { className: 'guide-thumb-copy' }, [
               el('span', { className: 'guide-thumb-title' }, [slide.title]),
-              el('span', { className: 'guide-thumb-excerpt' }, [slideExcerpt(slide.instruction)]),
+              el('span', { className: 'guide-thumb-excerpt' }, [`${slideExcerpt(slide.instruction)}${checkMeta}`]),
             ]),
             el('span', { className: `guide-thumb-status guide-status-${guideStatusKey(slide.statusKey)}` }, [guideStatusLabel(slide.statusKey)]),
           ]));
@@ -152,12 +191,13 @@ const definition = {
             : el('h4', { className: 'guide-slide-title' }, [activeSlide.title]),
         );
 
+        const visualInfo = parseVisualCue(activeSlide.visual);
         const meta = el('div', { className: 'guide-slide-meta' });
         if (cols.objective >= 0) {
           meta.append(editableCell('span', { className: 'guide-meta-chip guide-objective' }, activeSlide.objective || 'Clarify the desired outcome', activeSlide.rowIndex, cols.objective));
         }
         if (cols.visual >= 0) {
-          meta.append(editableCell('span', { className: 'guide-meta-chip guide-visual-cue' }, activeSlide.visual || 'Add a visual cue', activeSlide.rowIndex, cols.visual));
+          meta.append(editableCell('span', { className: 'guide-meta-chip guide-visual-cue' }, visualInfo.text || 'Add a visual cue', activeSlide.rowIndex, cols.visual));
         }
         if (cols.duration >= 0) {
           meta.append(editableCell('span', { className: 'guide-meta-chip guide-duration' }, activeSlide.durationLabel, activeSlide.rowIndex, cols.duration, {
@@ -169,23 +209,85 @@ const definition = {
         }
         stageFrame.append(meta);
 
+        if (activeSlide.warning) {
+          const warnNode = cols.warning >= 0
+            ? editableCell('div', { className: 'guide-warning' }, activeSlide.warning, activeSlide.rowIndex, cols.warning, {
+              onCommit(value) { activeSlide.warning = value; },
+            })
+            : el('div', { className: 'guide-warning' }, [activeSlide.warning]);
+          stageFrame.append(warnNode);
+        }
+
+        if (activeSlide.parts && activeSlide.parts.length) {
+          stageFrame.append(el('div', { className: 'guide-parts-wrap' }, [
+            el('span', { className: 'guide-section-label' }, ['Parts & Tools']),
+            el('div', { className: 'guide-parts-bar' }, activeSlide.parts.map(p => el('span', { className: 'guide-part-pill' }, [p]))),
+          ]));
+        }
+
+        if (visualInfo.imageUrl || visualInfo.linkUrl) {
+          const vPanel = el('div', { className: 'guide-visual-panel' });
+          if (visualInfo.imageUrl) {
+            vPanel.append(el('img', { className: 'guide-visual-img', src: visualInfo.imageUrl, alt: visualInfo.text || activeSlide.title, loading: 'lazy' }));
+          }
+          if (visualInfo.linkUrl) {
+            vPanel.append(el('a', {
+              className: 'guide-visual-link',
+              href: visualInfo.linkUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            }, [`Open ${visualInfo.text || 'Reference'} ↗`]));
+          }
+          stageFrame.append(vPanel);
+        }
+
         stageFrame.append(
           cols.instruction >= 0
             ? textareaCell('div', { className: 'guide-instruction' }, activeSlide.instruction || 'Add speaker notes, directions, or detail for this slide.', activeSlide.rowIndex, cols.instruction)
             : el('div', { className: 'guide-instruction' }, [activeSlide.instruction || 'Add speaker notes, directions, or detail for this slide.']),
         );
 
-        const nav = el('div', { className: 'guide-nav' }, [
+        if (activeSlide.checks && activeSlide.checks.length) {
+          const checksBox = el('div', { className: 'guide-checklist' }, [
+            el('span', { className: 'guide-section-label' }, ['Step Verification Checklist']),
+          ]);
+          activeSlide.checks.forEach((chk, idx) => {
+            const input = el('input', Object.assign({ type: 'checkbox', className: 'guide-check-input' }, chk.done ? { checked: true } : {}));
+            const rowLbl = el('label', { className: `guide-check-item ${chk.done ? 'checked' : ''}` }, [
+              input,
+              el('span', { className: 'guide-check-text' }, [chk.label]),
+            ]);
+            input.addEventListener('change', () => {
+              activeSlide.checks[idx].done = input.checked;
+              rowLbl.classList.toggle('checked', input.checked);
+              if (cols.checks >= 0) {
+                emitEdit(activeSlide.rowIndex, cols.checks, serializeCheckItems(activeSlide.checks));
+              }
+              renderDeck();
+            });
+            checksBox.append(rowLbl);
+          });
+          stageFrame.append(checksBox);
+        }
+
+        const navActions = [
           el('button', Object.assign({
             type: 'button',
             className: 'guide-nav-btn guide-nav-prev',
           }, activeIndex === 0 ? { disabled: true } : {}), ['Previous']),
           el('span', { className: 'guide-counter' }, [`${activeIndex + 1} / ${deck.slides.length}`]),
+        ];
+        if (cols.status >= 0) {
+          const nextLabel = activeIndex < deck.slides.length - 1 ? 'Complete & Next' : 'Mark Done';
+          navActions.push(el('button', { type: 'button', className: 'guide-nav-btn guide-complete-btn' }, [nextLabel]));
+        }
+        navActions.push(
           el('button', Object.assign({
             type: 'button',
             className: 'guide-nav-btn guide-nav-next',
           }, activeIndex === deck.slides.length - 1 ? { disabled: true } : {}), ['Next']),
-        ]);
+        );
+        const nav = el('div', { className: 'guide-nav' }, navActions);
         stageFrame.append(nav);
         stage.append(stageFrame);
 
@@ -200,6 +302,16 @@ const definition = {
             renderDeck();
           });
         }
+
+        stageFrame.querySelector('.guide-complete-btn')?.addEventListener('click', () => {
+          activeSlide.statusKey = 'done';
+          activeSlide.statusRaw = 'Done';
+          if (cols.status >= 0) emitEdit(activeSlide.rowIndex, cols.status, 'Done');
+          if (activeIndex < deck.slides.length - 1) {
+            _activeSlides.set(deck.id, activeIndex + 1);
+          }
+          renderDeck();
+        });
 
         stageFrame.querySelector('.guide-nav-prev')?.addEventListener('click', () => {
           _activeSlides.set(deck.id, Math.max(activeIndex - 1, 0));

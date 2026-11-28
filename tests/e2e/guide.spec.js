@@ -97,3 +97,40 @@ test('guide directoryView shows folder refresh button in header', async ({ page 
   await page.waitForSelector('.guide-directory', { timeout: 8_000 });
   await expect(page.locator('#folder-refresh-btn')).toBeVisible();
 });
+
+test('guide renders hardware assembly BOM, warning, visual link, checklist, and Complete & Next', async ({ page }) => {
+  await setupApp(page);
+  await navigateToSheet(page, 'sheet-049');
+  await page.waitForSelector('.guide-card', { timeout: 5_000 });
+
+  await page.evaluate(async () => {
+    const mod = await import('/js/templates/guide/index.js');
+    const host = document.getElementById('template-container') || document.querySelector('.guide-card').parentElement;
+    const headers = ['Guide', 'Slide', 'Objective', 'Instruction', 'Visual', 'Duration', 'Status', 'Parts', 'Checklist', 'Warning'];
+    const cols = mod.default.columns(headers.map(h => h.toLowerCase()));
+    const rows = [
+      ['Hardware Deck', 'Wire Layer 1', 'Route power rails', 'Press GND and VIN jumpers.', 'Layer 1 Blueprint | http://pocket-cloud.local:8080/cad-studio/', '5 min', 'In Progress', 'ESP32 | 22 AWG | 100kΩ', '[ ] Seat GND | [ ] Seat VIN', 'Verify polarity before power on'],
+      ['Hardware Deck', 'Wire Layer 2', 'Route signals', 'Press signal jumpers.', 'Layer 2 Blueprint', '4 min', 'Draft', '6x Switches | KY-040', '[ ] Test clicks', ''],
+    ];
+    mod.default.render(host, rows, cols);
+  });
+
+  await expect(page.locator('.guide-bom-toggle')).toContainText('Parts / BOM (5)');
+  await page.locator('.guide-bom-toggle').click();
+  await expect(page.locator('.guide-bom-panel')).toBeVisible();
+
+  await expect(page.locator('.guide-warning')).toContainText('Verify polarity');
+  await expect(page.locator('.guide-visual-link')).toHaveAttribute('href', 'http://pocket-cloud.local:8080/cad-studio/');
+  await expect(page.locator('.guide-check-item')).toHaveCount(2);
+
+  await page.locator('.guide-check-input').first().click();
+  await expect(page.locator('.guide-check-item').first()).toHaveClass(/checked/);
+
+  await page.locator('.guide-complete-btn').click();
+  await expect(page.locator('.guide-counter')).toContainText('2 / 2');
+  await expect(page.locator('.guide-slide-title')).toContainText('Wire Layer 2');
+
+  const records = await getCreatedRecords(page);
+  expect(records.some(r => r.value === '[x] Seat GND | [ ] Seat VIN')).toBe(true);
+  expect(records.some(r => r.value === 'Done')).toBe(true);
+});

@@ -69,7 +69,7 @@ const DEFAULT_HEADERS = {
   flow:         ["Flow", "Step", "Type", "Next", "Condition", "Notes"],
   social:       ["Post", "Author", "Date", "Category", "Mood", "Link", "Comment", "Likes", "Image"],
   automation:   ["Workflow", "Step", "Action", "Target", "Value", "Status"],
-  guide:        ["Guide", "Slide", "Objective", "Instruction", "Visual", "Duration", "Status"],
+  guide:        ["Guide", "Slide", "Objective", "Instruction", "Visual", "Duration", "Status", "Parts", "Checklist", "Warning"],
   knowledge:    ["Title", "Category", "Content", "Tags", "Author", "Updated", "Status", "Source"],
   notification: ["Title", "Body", "Type", "URL", "Published"],
   iot:          ["Sensor", "Timestamp", "Reading", "Unit", "Min", "Max", "Alert"],
