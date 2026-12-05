@@ -55,6 +55,10 @@ import './calorie/index.js';
 import './weight.js';
 import './party/index.js';
 import './floorplan/index.js';
+import './sales/index.js';
+import './purchase/index.js';
+import './pos/index.js';
+import './hr/index.js';
 /* ---------- Detection ---------- */
 
 /**

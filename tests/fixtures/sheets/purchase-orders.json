@@ -1,0 +1,13 @@
+{
+  "id": "sheet-084",
+  "title": "Purchase Orders Q1",
+  "sheetTitle": "Sheet1",
+  "values": [
+    ["PO #", "Vendor", "Order Date", "Expected Date", "Status", "Item", "Qty", "Received", "Unit Cost", "Notes"],
+    ["PO-2001", "Apex Components", "2026-11-01", "2026-11-15", "Confirmed", "ESP32-S3 Voice Modules", "20", "12", "18.50", "Partial shipment arrived"],
+    ["", "", "", "", "", "USB-C Braided Cables", "40", "40", "3.25", ""],
+    ["PO-2002", "BlueRidge Packaging", "2026-11-18", "2026-12-20", "RFQ", "Thermal Label Rolls", "50", "0", "6.40", "Requesting bulk discount"],
+    ["PO-2003", "Metro Office Supply", "2026-11-10", "2026-12-12", "Sent", "Barcode Scanner Cradle", "5", "0", "74.00", "Confirmed ship window"],
+    ["PO-2004", "Apex Components", "2026-10-15", "2026-10-28", "Received", "Power Supply 5V 3A", "15", "15", "11.00", "Stocked in Bin B4"]
+  ]
+}

@@ -1088,4 +1088,47 @@ export const EXAMPLE_SHEETS = {
       ['',        '',               '',           '',           '',     'Content Calendar - 3 months',    '1',  '1200', ''],
     ],
   },
+
+  /* ---- Sales Orders examples ---- */
+  'Sales Orders Q1': {
+    folder: 'Operations',
+    headers: ['Order #', 'Customer', 'Date', 'Valid Until', 'Status', 'Product', 'Qty', 'Unit Price', 'Discount %', 'Tax %', 'Notes'],
+    rows: [
+      ['SO-1001', 'Acme Manufacturing', '2026-11-10', '2026-12-30', 'Quotation', 'Enterprise Sensor Kit', '4', '450', '10', '8', 'Annual hardware quote'],
+      ['',        '',                   '',           '',           '',          'Onboarding Workshop',   '2', '600', '0',  '8', ''],
+      ['SO-1002', 'Northstar Logistics','2026-11-12', '2026-12-15', 'Confirmed', 'Fleet Telemetry Gateway','6', '320', '5',  '8', 'Signed PO'],
+    ],
+  },
+
+  /* ---- Purchase Orders examples ---- */
+  'Purchase Orders Q1': {
+    folder: 'Operations',
+    headers: ['PO #', 'Vendor', 'Order Date', 'Expected Date', 'Status', 'Item', 'Qty', 'Received', 'Unit Cost', 'Notes'],
+    rows: [
+      ['PO-2001', 'Apex Components',   '2026-11-01', '2026-12-15', 'Confirmed', 'ESP32-S3 Voice Modules', '20', '12', '18.50', 'Partial shipment'],
+      ['PO-2002', 'BlueRidge Supply',  '2026-11-18', '2026-12-20', 'RFQ',       'Thermal Label Rolls',    '50', '0',  '6.40',  'Bulk quote'],
+    ],
+  },
+
+  /* ---- Retail POS Register examples ---- */
+  'Retail POS Register': {
+    folder: 'Operations',
+    headers: ['SKU', 'Product', 'Category', 'Price', 'Tax %', 'Stock', 'Sold', 'Payment', 'Receipt #', 'Notes'],
+    rows: [
+      ['SKU-101', 'Espresso Roast 1lb', 'Coffee',    '16.50', '8', '18', '12', 'Card', 'POS-1004', 'Whole bean'],
+      ['SKU-102', 'Pour Over Dripper',  'Hardware',  '28.00', '8', '7',  '4',  'Cash', 'POS-1003', 'Ceramic cone'],
+      ['SKU-103', 'Oat Milk Barista',   'Beverages', '4.75',  '5', '24', '19', 'Card', 'POS-1004', 'Chilled'],
+    ],
+  },
+
+  /* ---- HR & Expenses examples ---- */
+  'Team HR & Expenses': {
+    folder: 'Operations',
+    headers: ['Employee', 'Department', 'Job Title', 'Attendance', 'Request Type', 'Days', 'Expense', 'Approval', 'Manager', 'Notes'],
+    rows: [
+      ['Maya Lin',     'Engineering', 'Staff Engineer',   'In',     'Travel Expense', '',  '245.50', 'Pending',  'Jamie Levine', 'Lab parts'],
+      ['',             '',            '',                 '',       'PTO',            '2', '',       'Approved', '',             'Family trip'],
+      ['Devon Brooks', 'Operations',  'Supply Chain Lead','Remote', 'Shipping Claim', '',  '88.00',  'Paid',     'Jamie Levine', 'Freight pickup'],
+    ],
+  },
 };

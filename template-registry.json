@@ -1653,10 +1653,183 @@
       "fixtureFiles": [
         "floorplan-house"
       ]
+    },
+    {
+      "key": "sales",
+      "name": "Sales Orders",
+      "icon": "💼",
+      "color": "#0284c7",
+      "priority": 24,
+      "category": "Sales",
+      "detectSignals": [
+        "order #",
+        "sales order",
+        "quotation",
+        "customer",
+        "unit price"
+      ],
+      "columnRoles": [
+        "order",
+        "customer",
+        "date",
+        "validUntil",
+        "status",
+        "product",
+        "qty",
+        "unitPrice",
+        "discount",
+        "tax",
+        "notes"
+      ],
+      "interactive": true,
+      "interactionType": "status-cycle",
+      "interactionStates": [
+        "Quotation",
+        "Sent",
+        "Confirmed",
+        "Invoiced",
+        "Delivered",
+        "Cancelled"
+      ],
+      "exampleCount": 1,
+      "fixtureIds": [
+        "sheet-083"
+      ],
+      "fixtureFiles": [
+        "sales-orders"
+      ]
+    },
+    {
+      "key": "purchase",
+      "name": "Purchase Orders",
+      "icon": "📦",
+      "color": "#d97706",
+      "priority": 24,
+      "category": "Operations",
+      "detectSignals": [
+        "po #",
+        "purchase order",
+        "rfq",
+        "vendor",
+        "unit cost",
+        "received"
+      ],
+      "columnRoles": [
+        "po",
+        "vendor",
+        "date",
+        "expected",
+        "status",
+        "item",
+        "qty",
+        "received",
+        "unitCost",
+        "notes"
+      ],
+      "interactive": true,
+      "interactionType": "status-cycle",
+      "interactionStates": [
+        "RFQ",
+        "Sent",
+        "Confirmed",
+        "Received",
+        "Billed",
+        "Cancelled"
+      ],
+      "exampleCount": 1,
+      "fixtureIds": [
+        "sheet-084"
+      ],
+      "fixtureFiles": [
+        "purchase-orders"
+      ]
+    },
+    {
+      "key": "pos",
+      "name": "Point of Sale",
+      "icon": "🛒",
+      "color": "#059669",
+      "priority": 24,
+      "category": "Sales",
+      "detectSignals": [
+        "sku",
+        "price",
+        "tax %",
+        "stock",
+        "sold",
+        "payment",
+        "receipt #"
+      ],
+      "columnRoles": [
+        "sku",
+        "product",
+        "category",
+        "price",
+        "tax",
+        "stock",
+        "sold",
+        "payment",
+        "receipt",
+        "notes"
+      ],
+      "interactive": true,
+      "interactionType": "dashboard",
+      "interactionStates": [],
+      "exampleCount": 1,
+      "fixtureIds": [
+        "sheet-085"
+      ],
+      "fixtureFiles": [
+        "pos-register"
+      ]
+    },
+    {
+      "key": "hr",
+      "name": "HR & Expenses",
+      "icon": "👥",
+      "color": "#4f46e5",
+      "priority": 24,
+      "category": "People",
+      "detectSignals": [
+        "employee",
+        "department",
+        "job title",
+        "attendance",
+        "request type",
+        "expense",
+        "approval"
+      ],
+      "columnRoles": [
+        "employee",
+        "department",
+        "jobTitle",
+        "attendance",
+        "requestType",
+        "days",
+        "expense",
+        "approval",
+        "manager",
+        "notes"
+      ],
+      "interactive": true,
+      "interactionType": "status-cycle",
+      "interactionStates": [
+        "Pending",
+        "Approved",
+        "Paid",
+        "Declined"
+      ],
+      "exampleCount": 1,
+      "fixtureIds": [
+        "sheet-086"
+      ],
+      "fixtureFiles": [
+        "hr-workspace"
+      ]
     }
   ],
-  "nextSheetId": "sheet-082",
-  "totalTemplates": 42,
+  "nextSheetId": "sheet-087",
+  "totalTemplates": 46,
   "categories": [
     "Productivity",
     "Engineering",

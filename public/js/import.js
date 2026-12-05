@@ -341,6 +341,51 @@ const ROLE_LABELS = {
   'rfi.assignedTo': 'Assigned To / DRI',
   'rfi.responseDue': 'Response Due Date',
   'rfi.officialResponse': 'Official Response / Answer',
+  // Sales Orders
+  'sales.order': 'Order # / Quote # (primary row only)',
+  'sales.customer': 'Customer / Client / Buyer',
+  'sales.date': 'Order Date',
+  'sales.validUntil': 'Quote Expiration / Valid Until',
+  'sales.status': 'Status (Quotation, Sent, Confirmed, Invoiced, Delivered, Cancelled)',
+  'sales.product': 'Product / Service Line Item',
+  'sales.qty': 'Quantity',
+  'sales.unitPrice': 'Unit Price',
+  'sales.discount': 'Discount %',
+  'sales.tax': 'Tax %',
+  'sales.notes': 'Notes / Terms',
+  // Purchase Orders
+  'purchase.po': 'PO # / RFQ # (primary row only)',
+  'purchase.vendor': 'Vendor / Supplier',
+  'purchase.date': 'Order Date',
+  'purchase.expected': 'Expected Delivery Date',
+  'purchase.status': 'Status (RFQ, Sent, Confirmed, Received, Billed, Cancelled)',
+  'purchase.item': 'Item / Part / Material',
+  'purchase.qty': 'Ordered Quantity',
+  'purchase.received': 'Received Quantity',
+  'purchase.unitCost': 'Unit Cost',
+  'purchase.notes': 'Notes / Shipping Terms',
+  // Point of Sale
+  'pos.sku': 'SKU / Barcode',
+  'pos.product': 'Product Name',
+  'pos.category': 'Product Category',
+  'pos.price': 'Selling Price',
+  'pos.tax': 'Tax %',
+  'pos.stock': 'Stock on Hand',
+  'pos.sold': 'Units Sold',
+  'pos.payment': 'Last Payment Method (Cash, Card, Split)',
+  'pos.receipt': 'Last Receipt #',
+  'pos.notes': 'Notes',
+  // HR & Expenses
+  'hr.employee': 'Employee Name (primary row only)',
+  'hr.department': 'Department',
+  'hr.jobTitle': 'Job Title',
+  'hr.attendance': 'Attendance (In, Remote, Out, On Leave)',
+  'hr.requestType': 'Request Type (PTO, Sick Leave, Travel Expense, etc.)',
+  'hr.days': 'Leave Days',
+  'hr.expense': 'Expense Amount ($)',
+  'hr.approval': 'Approval Status (Pending, Approved, Paid, Declined)',
+  'hr.manager': 'Manager',
+  'hr.notes': 'Notes / Reason',
 };
 
 /**
@@ -502,6 +547,31 @@ const CANONICAL_HEADERS = {
   'rfi.assignedTo': 'Assigned To',
   'rfi.responseDue': 'Response Due',
   'rfi.officialResponse': 'Official Response',
+  // Sales Orders
+  'sales.order': 'Order #', 'sales.customer': 'Customer',
+  'sales.date': 'Date', 'sales.validUntil': 'Valid Until',
+  'sales.status': 'Status', 'sales.product': 'Product',
+  'sales.qty': 'Qty', 'sales.unitPrice': 'Unit Price',
+  'sales.discount': 'Discount %', 'sales.tax': 'Tax %',
+  'sales.notes': 'Notes',
+  // Purchase Orders
+  'purchase.po': 'PO #', 'purchase.vendor': 'Vendor',
+  'purchase.date': 'Order Date', 'purchase.expected': 'Expected Date',
+  'purchase.status': 'Status', 'purchase.item': 'Item',
+  'purchase.qty': 'Qty', 'purchase.received': 'Received',
+  'purchase.unitCost': 'Unit Cost', 'purchase.notes': 'Notes',
+  // Point of Sale
+  'pos.sku': 'SKU', 'pos.product': 'Product',
+  'pos.category': 'Category', 'pos.price': 'Price',
+  'pos.tax': 'Tax %', 'pos.stock': 'Stock',
+  'pos.sold': 'Sold', 'pos.payment': 'Payment',
+  'pos.receipt': 'Receipt #', 'pos.notes': 'Notes',
+  // HR & Expenses
+  'hr.employee': 'Employee', 'hr.department': 'Department',
+  'hr.jobTitle': 'Job Title', 'hr.attendance': 'Attendance',
+  'hr.requestType': 'Request Type', 'hr.days': 'Days',
+  'hr.expense': 'Expense', 'hr.approval': 'Approval',
+  'hr.manager': 'Manager', 'hr.notes': 'Notes',
 };
 
 /**

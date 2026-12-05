@@ -1,0 +1,14 @@
+{
+  "id": "sheet-083",
+  "title": "Sales Orders Q1",
+  "sheetTitle": "Sheet1",
+  "values": [
+    ["Order #", "Customer", "Date", "Valid Until", "Status", "Product", "Qty", "Unit Price", "Discount %", "Tax %", "Notes"],
+    ["SO-1001", "Acme Manufacturing", "2026-11-10", "2026-12-30", "Quotation", "Enterprise Sensor Kit", "4", "450", "10", "8", "Annual hardware quote"],
+    ["", "", "", "", "", "Onboarding Workshop", "2", "600", "0", "8", ""],
+    ["SO-1002", "Northstar Logistics", "2026-11-12", "2026-11-20", "Sent", "Fleet Telemetry Gateway", "6", "320", "5", "8", "Awaiting PO signature"],
+    ["SO-1003", "Horizon Retail Group", "2026-11-15", "2026-12-15", "Confirmed", "POS Terminal Bundle", "3", "950", "0", "8", "Priority fulfillment"],
+    ["", "", "", "", "", "Thermal Receipt Printer", "3", "210", "10", "8", ""],
+    ["SO-1004", "Summit Medical", "2026-11-01", "2026-12-01", "Invoiced", "Compliance Audit Suite", "1", "2400", "0", "0", "Net 30 terms"]
+  ]
+}

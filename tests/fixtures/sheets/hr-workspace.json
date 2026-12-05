@@ -1,0 +1,13 @@
+{
+  "id": "sheet-086",
+  "title": "HR & Expense Requests",
+  "sheetTitle": "Sheet1",
+  "values": [
+    ["Employee", "Department", "Job Title", "Attendance", "Request Type", "Days", "Expense", "Approval", "Manager", "Notes"],
+    ["Maya Lin", "Engineering", "Staff Firmware Engineer", "In", "Travel Expense", "", "245.50", "Pending", "Jamie Levine", "Hardware lab supplies"],
+    ["", "", "", "", "PTO", "2", "", "Approved", "", "Family trip"],
+    ["Devon Brooks", "Operations", "Supply Chain Lead", "Remote", "Shipping Reimbursement", "", "88.00", "Paid", "Jamie Levine", "Freight pickup"],
+    ["Elena Rostova", "Sales", "Account Executive", "In", "Client Dinner", "", "134.25", "Pending", "Marcus Vance", "Northstar kickoff"],
+    ["Chris Patel", "Engineering", "QA Automation", "On Leave", "Sick Leave", "1", "", "Approved", "Maya Lin", "Doctor appointment"]
+  ]
+}

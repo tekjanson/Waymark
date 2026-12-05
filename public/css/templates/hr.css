@@ -1,0 +1,245 @@
+/* HR & Expenses Template */
+
+/* ---------- Summary KPI Bar ---------- */
+.hr-summary {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  margin-bottom: 14px;
+}
+
+.hr-kpi {
+  flex: 1;
+  min-width: 120px;
+  text-align: center;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.hr-kpi-label {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-muted);
+  margin-bottom: 4px;
+}
+
+.hr-kpi-value {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.hr-kpi-active .hr-kpi-value { color: #059669; }
+.hr-kpi-pending .hr-kpi-value { color: #d97706; }
+.hr-kpi-expense .hr-kpi-value { color: #4f46e5; }
+
+/* ---------- Toolbar ---------- */
+.hr-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.hr-dept-bar,
+.hr-filter-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hr-dept-btn,
+.hr-filter-btn {
+  padding: 5px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.hr-dept-active,
+.hr-filter-active {
+  background: #4f46e5;
+  color: #fff;
+  border-color: #4f46e5;
+}
+
+/* ---------- Employee Cards ---------- */
+.hr-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.hr-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: box-shadow var(--transition);
+}
+
+.hr-card:hover { box-shadow: var(--shadow); }
+
+.hr-card-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hr-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-weight: 700;
+  font-size: 0.86rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hr-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hr-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hr-card-name { font-weight: 700; font-size: 0.95rem; color: var(--color-text); }
+
+.hr-dept-pill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+}
+
+.hr-card-sub {
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+}
+
+.hr-attendance-btn,
+.hr-approval-btn {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 4px 10px;
+  border-radius: 12px;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hr-att-in { background: #dcfce7; color: #15803d; }
+.hr-att-remote { background: #dbeafe; color: #1d4ed8; }
+.hr-att-out { background: #f1f5f9; color: #475569; }
+.hr-att-on-leave { background: #fef3c7; color: #b45309; }
+
+.hr-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+}
+
+.hr-req-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.hr-req-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hr-req-type { font-weight: 600; font-size: 0.82rem; color: var(--color-text); }
+.hr-req-metric { font-size: 0.76rem; font-weight: 600; color: #4f46e5; }
+.hr-req-note { font-size: 0.74rem; color: var(--color-text-muted); }
+
+.hr-app-pending { background: #fef3c7; color: #b45309; }
+.hr-app-approved { background: #dcfce7; color: #15803d; }
+.hr-app-paid { background: #e0e7ff; color: #3730a3; }
+.hr-app-declined { background: #fee2e2; color: #b91c1c; }
+
+.hr-no-requests {
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+  border-top: 1px solid var(--color-border);
+  padding-top: 8px;
+}
+
+.hr-empty {
+  grid-column: 1 / -1;
+  padding: 24px;
+  text-align: center;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+/* ---------- Directory ---------- */
+.hr-directory {
+  padding: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.hr-dir-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hr-dir-title { font-weight: 700; font-size: 1.05rem; color: var(--color-text); }
+.hr-dir-count { font-size: 0.8rem; color: var(--color-text-muted); margin-left: auto; }
+
+/* Responsive */
+@media (max-width: 768px) {
+  .hr-cards { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .hr-card-header { flex-wrap: wrap; }
+}

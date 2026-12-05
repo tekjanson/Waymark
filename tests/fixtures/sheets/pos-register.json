@@ -1,0 +1,14 @@
+{
+  "id": "sheet-085",
+  "title": "Retail POS Register",
+  "sheetTitle": "Sheet1",
+  "values": [
+    ["SKU", "Product", "Category", "Price", "Tax %", "Stock", "Sold", "Payment", "Receipt #", "Notes"],
+    ["SKU-101", "Espresso Roast 1lb", "Coffee", "16.50", "8", "18", "12", "Card", "POS-1004", "Whole bean"],
+    ["SKU-102", "Pour Over Dripper", "Hardware", "28.00", "8", "7", "4", "Cash", "POS-1003", "Ceramic cone"],
+    ["SKU-103", "Oat Milk Barista", "Beverages", "4.75", "5", "24", "19", "Card", "POS-1004", "Chilled"],
+    ["SKU-104", "Cold Brew Can", "Beverages", "4.25", "5", "15", "22", "Cash", "POS-1002", "12oz single"],
+    ["SKU-105", "Travel Tumbler", "Hardware", "24.00", "8", "0", "9", "Card", "POS-1001", "Reorder needed"],
+    ["SKU-106", "Croissant Box", "Bakery", "12.00", "5", "10", "6", "Split", "POS-1004", "4-pack"]
+  ]
+}

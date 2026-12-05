@@ -205,6 +205,10 @@ async function loadMockSheet(sheetId) {
     'sheet-077': 'contacts-crews',
     'sheet-080': 'linker-knowledge-graph',
     'sheet-081': 'linker-federated-subgraph',
+    'sheet-083': 'sales-orders',
+    'sheet-084': 'purchase-orders',
+    'sheet-085': 'pos-register',
+    'sheet-086': 'hr-workspace',
   };
   const filename = mapping[sheetId];
   if (!filename) {

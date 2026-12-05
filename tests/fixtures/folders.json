@@ -871,6 +871,34 @@
           "mimeType": "application/vnd.google-apps.spreadsheet"
         }
       ]
+    },
+    {
+      "id": "f-erp",
+      "name": "ERP & Operations",
+      "mimeType": "application/vnd.google-apps.folder",
+      "shared": false,
+      "children": [
+        {
+          "id": "sheet-083",
+          "name": "Sales Orders Q1",
+          "mimeType": "application/vnd.google-apps.spreadsheet"
+        },
+        {
+          "id": "sheet-084",
+          "name": "Purchase Orders Q1",
+          "mimeType": "application/vnd.google-apps.spreadsheet"
+        },
+        {
+          "id": "sheet-085",
+          "name": "Retail POS Register",
+          "mimeType": "application/vnd.google-apps.spreadsheet"
+        },
+        {
+          "id": "sheet-086",
+          "name": "HR & Expense Requests",
+          "mimeType": "application/vnd.google-apps.spreadsheet"
+        }
+      ]
     }
   ]
 }

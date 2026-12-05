@@ -53,6 +53,10 @@
 @import url('./templates/rfi.css');
 @import url('./templates/calorie.css');
 @import url('./templates/floorplan.css');
+@import url('./templates/sales.css');
+@import url('./templates/purchase.css');
+@import url('./templates/pos.css');
+@import url('./templates/hr.css');
 @import url('./templates/charts.css');
 
 /* Cross-template feature integration */

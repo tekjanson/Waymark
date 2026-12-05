@@ -824,6 +824,31 @@ function cycleStatus(badge, states, classify, cssPrefix) {
   return next;
 }
 
+/**
+ * Format a numeric value as a USD currency string.
+ * @param {number} n
+ * @returns {string}
+ */
+function fmtCurrency(n) {
+  const v = isFinite(n) ? n : 0;
+  return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/**
+ * Look up the next state label from a lowercase transition map.
+ * @param {string} current
+ * @param {Object<string, string>} nextMap
+ * @param {string} fallback
+ * @returns {string}
+ */
+function nextStatusFromMap(current, nextMap, fallback) {
+  const key = String(current || '').toLowerCase().trim();
+  return nextMap[key] || fallback;
+}
+
 /* ---------- Add-Row Form Builder ---------- */
 
 /** @type {boolean} Whether the add-row form is currently expanded */
@@ -1872,6 +1897,7 @@ export {
   exportDocAsHtml,
   exportDocAsHtmlPublic,
   extractDriveFileId,
+  fmtCurrency,
   generateAudio,
   generateImage,
   generateText,
@@ -1892,6 +1918,7 @@ export {
   isUnlocked,
   lazySection,
   loadDriveImage,
+  nextStatusFromMap,
   onEdit,
   parseAIJson,
   parseAmt,

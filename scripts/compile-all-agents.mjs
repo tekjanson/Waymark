@@ -79,6 +79,10 @@ const DEFAULT_HEADERS = {
   calorie:      ["Food", "Meal", "Calories", "Protein", "Carbs", "Fat", "Date", "Servings", "Notes"],
   party:        ["Party Details", "Value", "Notes"],
   floorplan:    ["Room Name", "Type", "Points", "Doors", "Windows", "Color", "Notes"],
+  sales:        ["Order #", "Customer", "Date", "Valid Until", "Status", "Product", "Qty", "Unit Price", "Discount %", "Tax %", "Notes"],
+  purchase:     ["PO #", "Vendor", "Order Date", "Expected Date", "Status", "Item", "Qty", "Received", "Unit Cost", "Notes"],
+  pos:          ["SKU", "Product", "Category", "Price", "Tax %", "Stock", "Sold", "Payment", "Receipt #", "Notes"],
+  hr:           ["Employee", "Department", "Job Title", "Attendance", "Request Type", "Days", "Expense", "Approval", "Manager", "Notes"],
 };
 
 function buildStatesBlock(tmpl) {
