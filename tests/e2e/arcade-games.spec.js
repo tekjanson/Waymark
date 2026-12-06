@@ -283,3 +283,33 @@ test('arcade lobby filters by category, shows launchpad, and opens/closes game m
   await page.keyboard.press('Escape');
   await expect(page.locator('.arcade-modal')).toHaveCount(0);
 });
+
+test('arcade appears in Create New Waymark modal with default headers', async ({ page }) => {
+  await setupApp(page);
+  await page.locator('#menu-create-btn').click();
+  await expect(page.locator('#create-sheet-modal')).toBeVisible();
+
+  const arcadeCard = page.locator('.create-sheet-card', {
+    has: page.locator('.create-sheet-card-name', { hasText: /^Arcade$/ }),
+  });
+  await expect(arcadeCard).toBeVisible();
+  await expect(arcadeCard.locator('.create-sheet-card-headers')).toContainText('Game, Player 1, Player 2, Score, Status, Date');
+  await arcadeCard.click();
+  await expect(arcadeCard).toHaveClass(/selected/);
+});
+
+test('sidebar Arcade button navigates to standalone arcade view and launches a game', async ({ page }) => {
+  await setupApp(page);
+  await page.locator('#menu-arcade-btn').click();
+  await page.waitForSelector('#arcade-view .arcade-lobby', { timeout: 5_000 });
+  await expect(page.locator('#menu-arcade-btn')).toHaveClass(/active/);
+  expect(await page.locator('#arcade-view .arcade-game-card').count()).toBe(12);
+  await expect(page.locator('#arcade-view .arcade-standalone-card')).toBeVisible();
+
+  // Quick-play Neon Air Hockey
+  await page.locator('#arcade-view .arcade-game-card[data-game="neon-hockey"] .arcade-card-play-btn').click();
+  await page.waitForSelector('.arcade-modal .arcade-canvas', { timeout: 5_000 });
+  await expect(page.locator('.arcade-modal-title')).toContainText('Neon Air Hockey');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.arcade-modal')).toHaveCount(0);
+});
