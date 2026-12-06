@@ -114,7 +114,6 @@ const menuCreateBtn    = document.getElementById('menu-create-btn');
 const menuImportBtn    = document.getElementById('menu-import-btn');
 const menuAgentBtn     = document.getElementById('menu-agent-btn');
 const menuDashboardBtn = document.getElementById('menu-dashboard-btn');
-const menuArcadeBtn    = document.getElementById('menu-arcade-btn');
 const menuProfileBtn   = document.getElementById('menu-profile-btn');
 const explorerRefreshBtn = document.getElementById('explorer-refresh-btn');
 
@@ -368,13 +367,6 @@ async function boot() {
     menuDashboardBtn.addEventListener('click', () => {
       window.location.hash = '#/dashboard';
       updateMenuActive('dashboard');
-      autoCloseSidebarMobile();
-    });
-  }
-  if (menuArcadeBtn) {
-    menuArcadeBtn.addEventListener('click', () => {
-      window.location.hash = '#/arcade';
-      updateMenuActive('arcade');
       autoCloseSidebarMobile();
     });
   }
@@ -701,17 +693,6 @@ function handleRoute() {
     showView('agent');
     agent.show(document.getElementById('agent-view'));
     updateMenuActive('agent');
-    userData.setLastView(hash);
-  } else if (hash === '#/arcade') {
-    showView('arcade');
-    const arcadeView = document.getElementById('arcade-view');
-    if (arcadeView && TEMPLATES.arcade) {
-      TEMPLATES.arcade.render(arcadeView, [], {}, {
-        _standalone: true,
-        _onCreateArcadeSheet: () => openCreateSheetModal('arcade'),
-      });
-    }
-    updateMenuActive('arcade');
     userData.setLastView(hash);
   } else if (hash.startsWith('#/dashboard')) {
     showView('dashboard');
@@ -1857,7 +1838,7 @@ function initCreateSheetModal() {
   createSheetCreateBtn.addEventListener('click', handleCreateSheet);
 }
 
-function openCreateSheetModal(preselectKey = null) {
+function openCreateSheetModal() {
   selectedTemplateKey   = null;
   createSheetParentId   = null;
   createSheetParentName = null;
@@ -1884,10 +1865,6 @@ function openCreateSheetModal(preselectKey = null) {
     if (createSheetFolderDisplay) createSheetFolderDisplay.textContent = 'Waymark (default)';
   })();
   renderCreateSheetGrid('');
-  if (typeof preselectKey === 'string' && preselectKey) {
-    const preCard = createSheetGrid.querySelector(`.create-sheet-card[data-template="${preselectKey}"]`);
-    if (preCard) preCard.click();
-  }
   createSheetModal.classList.remove('hidden');
   // Focus search input so user can immediately type to filter
   if (createSheetSearchInput) createSheetSearchInput.focus();
@@ -1916,7 +1893,6 @@ function renderCreateSheetGrid(query = '') {
     const headers = getTemplateHeaders(key, tpl);
     const card = el('div', {
       className: 'create-sheet-card',
-      dataset: { template: key },
       on: {
         async click() {
           // Deselect previous

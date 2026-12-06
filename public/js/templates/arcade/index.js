@@ -254,55 +254,29 @@ function render(container, rows, cols, template) {
   ]);
   body.append(gamesSection);
 
-  let peersSection;
-  if (template && template._standalone) {
-    _statusDot = null;
-    _statusLabel = null;
-    _peerCountEl = null;
-    const standaloneChildren = [
-      el('p', { className: 'arcade-standalone-title' }, ['Play Offline or Create a Sheet for Online P2P']),
-      el('p', { className: 'arcade-standalone-desc' }, [
-        'All 12 games work solo, vs AI, and 2P Local right here. To challenge friends over WebRTC or log match history, create an Arcade Google Sheet.',
-      ]),
-    ];
-    if (typeof template._onCreateArcadeSheet === 'function') {
-      standaloneChildren.push(
-        el('button', {
-          type: 'button',
-          className: 'arcade-create-sheet-btn',
-          on: { click: () => template._onCreateArcadeSheet() },
-        }, ['+ Create Arcade Sheet'])
-      );
-    }
-    peersSection = el('div', { className: 'arcade-section arcade-peers-section' }, [
-      el('h3', { className: 'arcade-section-title' }, ['Online & Match Log']),
-      el('div', { className: 'arcade-standalone-card' }, standaloneChildren),
-    ]);
-  } else {
-    _statusDot = el('span', { className: 'arcade-status-dot arcade-status-listening' });
-    _statusLabel = el('span', { className: 'arcade-status-label' }, ['Searching for players…']);
-    _peerCountEl = el('span', { className: 'arcade-peer-count-label' }, ['0 players']);
+  _statusDot = el('span', { className: 'arcade-status-dot arcade-status-listening' });
+  _statusLabel = el('span', { className: 'arcade-status-label' }, ['Searching for players…']);
+  _peerCountEl = el('span', { className: 'arcade-peer-count-label' }, ['0 players']);
 
-    const { row: pwRow } = buildHandshakePasswordRow({
-      prefix: 'arcade',
-      initialValue: _sessionPassword,
-      onPasswordChange(newPw) {
-        _sessionPassword = newPw || '';
-        if (_waymarkConnect) _waymarkConnect.setPassword(newPw);
-      },
-    });
+  const { row: pwRow } = buildHandshakePasswordRow({
+    prefix: 'arcade',
+    initialValue: _sessionPassword,
+    onPasswordChange(newPw) {
+      _sessionPassword = newPw || '';
+      if (_waymarkConnect) _waymarkConnect.setPassword(newPw);
+    },
+  });
 
-    peersSection = el('div', { className: 'arcade-section arcade-peers-section' }, [
-      el('h3', { className: 'arcade-section-title' }, ['Players Online']),
-      el('div', { className: 'arcade-connection-bar' }, [
-        _statusDot,
-        _statusLabel,
-        _peerCountEl,
-      ]),
-      pwRow,
-      buildPeerList(_peers, onInvite),
-    ]);
-  }
+  const peersSection = el('div', { className: 'arcade-section arcade-peers-section' }, [
+    el('h3', { className: 'arcade-section-title' }, ['Players Online']),
+    el('div', { className: 'arcade-connection-bar' }, [
+      _statusDot,
+      _statusLabel,
+      _peerCountEl,
+    ]),
+    pwRow,
+    buildPeerList(_peers, onInvite),
+  ]);
   body.append(peersSection);
 
   lobby.append(body);
@@ -317,9 +291,7 @@ function render(container, rows, cols, template) {
 
   container.append(lobby);
 
-  if (!template?._standalone) {
-    startConnect(template);
-  }
+  startConnect(template);
 
   if (prevSelected) {
     _selectedGame = prevSelected;
