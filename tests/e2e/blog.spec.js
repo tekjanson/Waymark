@@ -1127,3 +1127,75 @@ test('public blog feed.json returns JSON Feed 1.1 with WebSub hub and excludes d
   expect(feed.items.some((i) => i.title === 'Getting Started with Waymark' && i.image)).toBe(true);
   expect(feed.items.some((i) => i.title === 'Upcoming Features Roadmap')).toBe(false);
 });
+
+test('SSR HTML for /public/:sheetId/post/:docId renders article prose, hides login screen, and enriches metadata', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms');
+  expect(res.status()).toBe(200);
+  const html = await res.text();
+  expect(html).toContain('<div id="login-screen" class="screen hidden">');
+  expect(html).toContain('<main id="ssr-blog-content" class="ssr-blog-content">');
+  expect(html).toContain('<h1>Getting Started with Waymark</h1>');
+  expect(html).toContain('This is a public Google Document rendered cleanly for search engines and readers.');
+  expect(html).not.toContain('sales pitch, drive traffic, SEO');
+  expect(html).toContain('<meta name="description" content="This is a public Google Document rendered cleanly for search engines and readers.">');
+  expect(html).toContain('"wordCount":13');
+  expect(html).toContain('"articleSection":"Tutorial"');
+  expect(html).toContain('"publisher":{"@type":"Organization"');
+  expect(html).toContain('/assets/logo.svg"');
+});
+
+test('public blog rss.xml and feed.json include full content and sanitized excerpts', async ({ request }) => {
+  const rssRes = await request.get('/public/sheet-062/rss.xml');
+  expect(rssRes.status()).toBe(200);
+  const rss = await rssRes.text();
+  expect(rss).toContain('xmlns:content="http://purl.org/rss/1.0/modules/content/"');
+  expect(rss).toContain('<content:encoded><![CDATA[');
+  expect(rss).toContain('This is a public Google Document rendered cleanly for search engines and readers.');
+
+  const feedRes = await request.get('/public/sheet-062/feed.json');
+  expect(feedRes.status()).toBe(200);
+  const feed = await feedRes.json();
+  const first = feed.items.find((i) => i.title === 'Getting Started with Waymark');
+  expect(first).toBeTruthy();
+  expect(first.summary).toContain('public Google Document rendered cleanly');
+  expect(first.content_html).toContain('<p>This is a public Google Document rendered cleanly');
+});
+
+test('POST /api/public-blog/notify validates sheetId and notifies on valid blog sheet', async ({ request }) => {
+  const badRes = await request.post('/api/public-blog/notify', { data: { sheetId: 'bad' } });
+  expect(badRes.status()).toBe(400);
+
+  const okRes = await request.post('/api/public-blog/notify', { data: { sheetId: 'sheet-062' } });
+  expect(okRes.status()).toBe(200);
+  const body = await okRes.json();
+  expect(body.ok).toBe(true);
+  expect(body.publishedCount).toBe(4);
+});
+
+test('sanitizePublicDocHtml strips scripts/styles/handlers and demotes h1 to h2', async () => {
+  const { sanitizePublicDocHtml } = require('../../server/public-blog');
+  const dirty = '<html><head><style>.x{color:red}</style><script>alert(1)</script></head>'
+    + '<body><h1 onclick="evil()" style="font-size:32px">Section Heading</h1>'
+    + '<p class="c1">Hello <a href="javascript:alert(2)">bad link</a> and '
+    + '<a href="https://example.com" onclick="x()">good link</a>.</p>'
+    + '<img src="https://example.com/a.jpg" alt="Photo" style="width:100%">'
+    + '<img src="http://insecure.example/x.jpg" alt="Insecure"></body></html>';
+  const result = sanitizePublicDocHtml(dirty);
+  expect(result.html).toContain('<h2>Section Heading</h2>');
+  expect(result.html).not.toContain('<script');
+  expect(result.html).not.toContain('onclick');
+  expect(result.html).not.toContain('style=');
+  expect(result.html).not.toContain('javascript:');
+  expect(result.html).toContain('<a href="https://example.com" rel="noopener noreferrer">good link</a>');
+  expect(result.html).toContain('<img src="https://example.com/a.jpg" alt="Photo" loading="lazy">');
+  expect(result.html).not.toContain('http://insecure.example');
+  expect(result.wordCount).toBe(8);
+});
+
+test('interactive public reader removes SSR article container on boot', async ({ page }) => {
+  await setupPublicApp(page);
+  await page.goto('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms');
+  await page.waitForSelector('.blog-reader-overlay:not(.hidden)', { timeout: 5000 });
+  const ssrCount = await page.locator('#ssr-blog-content').count();
+  expect(ssrCount).toBe(0);
+});

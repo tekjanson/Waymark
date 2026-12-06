@@ -3662,3 +3662,35 @@ html.waymark-android #search-input {
   border-radius: var(--radius-xs);
   color: var(--text-default);
 }
+
+/* SSR blog article content (crawlers & non-JS fallback; removed once SPA boots) */
+.ssr-blog-content {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+  line-height: 1.7;
+  color: var(--color-text, #1f2937);
+}
+.ssr-blog-header h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  margin: 0.5rem 0 1.25rem;
+}
+.ssr-blog-meta {
+  font-size: 0.9rem;
+  color: var(--color-text-muted, #6b7280);
+  margin: 0;
+}
+.ssr-blog-header img,
+.ssr-blog-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: 1rem 0 1.5rem;
+}
+.ssr-blog-footer {
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border, #e5e7eb);
+}

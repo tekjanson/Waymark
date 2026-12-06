@@ -5,6 +5,11 @@ const cookieParser = require('cookie-parser');
 const config = require('./config');
 const setupAuth = require('./auth');
 const { createGitHubSource, isValidRef } = require('./github-source');
+const {
+  fetchPublicDocContent,
+  renderSsrArticleHtml,
+  notifyBlogSyndication,
+} = require('./public-blog');
 
 const app = express();
 
@@ -459,8 +464,11 @@ setupAuth(router);
 /* ---------- Public Blog SSR SEO, Sitemap & RSS ---------- */
 
 const _publicBlogCache = new Map();
+const _knownPublishedDocs = new Map();
+const _notifyRateLimit = new Map();
 const PUBLIC_BLOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const PUBLIC_BLOG_CACHE_MAX = 50;
+const NOTIFY_RATE_LIMIT_MS = 60 * 1000;
 const SAFE_SHEET_ID_RE = /^[a-zA-Z0-9_-]{5,64}$/;
 
 function escapeHtmlAttr(str) {
@@ -568,6 +576,8 @@ function parseBlogRowsToPosts(rows) {
   const catIdx = lower.findIndex((h) => /^(category|tag|topic|section|type)$/.test(h));
   const statusIdx = lower.findIndex((h) => /^(status|state|visibility|published)$/.test(h));
   const photoIdx = lower.findIndex((h) => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
+  const summaryIdx = lower.findIndex((h) => /^(summary|excerpt|description|subtitle|dek)$/.test(h));
+  const authorUrlIdx = lower.findIndex((h) => /^(author.?url|author.?link|profile.?url|writer.?url)$/.test(h));
 
   const posts = [];
   for (const row of rows.slice(1)) {
@@ -586,15 +596,47 @@ function parseBlogRowsToPosts(rows) {
       date: rawDate,
       isoDate,
       author: authorIdx >= 0 ? String(row[authorIdx] || '').trim() : '',
+      authorUrl: authorUrlIdx >= 0 ? String(row[authorUrlIdx] || '').trim() : '',
       category: catIdx >= 0 ? String(row[catIdx] || '').trim() : '',
       published: statusIdx >= 0 ? isPublishedStatusServer(row[statusIdx]) : false,
       photo: photoIdx >= 0 ? normalizeBlogPhotoServer(row[photoIdx]) : '',
+      summary: summaryIdx >= 0 ? String(row[summaryIdx] || '').trim().replace(/\s+/g, ' ') : '',
     });
   }
   return posts;
 }
 
-async function fetchPublicBlogPosts(sheetId) {
+function detectAndNotifyNewPosts(sheetId, posts, origin) {
+  const published = (posts || []).filter((p) => p.published);
+  const currentSet = new Set(published.map((p) => p.docId));
+  const prevSet = _knownPublishedDocs.get(sheetId);
+  _knownPublishedDocs.set(sheetId, currentSet);
+
+  // Record cold-start baseline without firing outbound pings
+  if (!prevSet) return;
+
+  const newlyPublished = published.filter((p) => !prevSet.has(p.docId));
+  if (newlyPublished.length === 0) return;
+
+  const effectiveOrigin = origin || config.PUBLIC_SITE_ORIGIN;
+  if (!effectiveOrigin || config.WAYMARK_LOCAL) return;
+
+  const pathPrefix = `${effectiveOrigin}${basePath}/public/${encodeURIComponent(sheetId)}`;
+  const newPostUrls = newlyPublished.map((p) => `${pathPrefix}/post/${encodeURIComponent(p.docId)}`);
+  for (const p of newlyPublished) {
+    fetchPublicDocContent(p.docId, { isLocal: false }).catch(() => {});
+  }
+  notifyBlogSyndication({
+    origin: effectiveOrigin,
+    basePath,
+    sheetId,
+    newPostUrls,
+    indexNowKey: config.INDEXNOW_KEY,
+    isLocal: false,
+  }).catch(() => {});
+}
+
+async function fetchPublicBlogPosts(sheetId, { origin = '', forceRefresh = false } = {}) {
   if (!SAFE_SHEET_ID_RE.test(String(sheetId || ''))) return null;
 
   if (config.WAYMARK_LOCAL) {
@@ -611,9 +653,11 @@ async function fetchPublicBlogPosts(sheetId) {
     return null;
   }
 
-  const cached = _publicBlogCache.get(sheetId);
-  if (cached && (Date.now() - cached.fetchedAt) < PUBLIC_BLOG_CACHE_TTL_MS) {
-    return cached.data;
+  if (!forceRefresh) {
+    const cached = _publicBlogCache.get(sheetId);
+    if (cached && (Date.now() - cached.fetchedAt) < PUBLIC_BLOG_CACHE_TTL_MS) {
+      return cached.data;
+    }
   }
 
   const https = require('https');
@@ -643,6 +687,7 @@ async function fetchPublicBlogPosts(sheetId) {
     if (oldestKey) _publicBlogCache.delete(oldestKey);
   }
   _publicBlogCache.set(sheetId, { fetchedAt: Date.now(), data });
+  detectAndNotifyNewPosts(sheetId, data.posts, origin);
   return data;
 }
 
@@ -653,12 +698,13 @@ function getPublicOrigin(req) {
   return `${proto}://${host}`;
 }
 
-function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null }) {
+function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null, docContent = null }) {
   const origin = getPublicOrigin(req);
   const pathPrefix = `${origin}${basePath}`;
   const indexUrl = `${pathPrefix}/public/${encodeURIComponent(sheetId)}`;
   const rssUrl = `${indexUrl}/rss.xml`;
   const jsonFeedUrl = `${indexUrl}/feed.json`;
+  const blogTitle = (blogData && blogData.title) || 'Waymark Blog';
   const posts = (blogData && Array.isArray(blogData.posts)) ? blogData.posts : [];
   const publishedPosts = posts.filter((p) => p.published);
   const post = docId ? publishedPosts.find((p) => p.docId === docId) : null;
@@ -668,14 +714,27 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null 
     /<link\b[^>]*rel="canonical"[^>]*>/i,
     `<link id="blog-canonical-link" rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}">`
   );
+  // Hide login screen in initial SSR HTML on public routes so crawlers never index login prompt
+  out = out.replace(
+    /<div\s+id="login-screen"\s+class="screen">/i,
+    '<div id="login-screen" class="screen hidden">'
+  );
   out = out.replace(
     '</head>',
     `  <link rel="alternate" type="application/rss+xml" title="Blog RSS Feed" href="${escapeHtmlAttr(rssUrl)}">\n  <link rel="alternate" type="application/feed+json" title="Blog JSON Feed" href="${escapeHtmlAttr(jsonFeedUrl)}">\n</head>`
   );
 
   if (post) {
-    const desc = [post.category, post.author ? `By ${post.author}` : ''].filter(Boolean).join(' · ') || 'Article on Waymark';
+    const desc = post.summary
+      || (docContent && docContent.excerpt)
+      || [post.category, post.author ? `By ${post.author}` : ''].filter(Boolean).join(' · ')
+      || 'Article on Waymark';
     out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(post.title)} — Waymark</title>`);
+    out = out.replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${escapeHtmlAttr(desc)}">`);
+    out = out.replace(
+      /<meta\s+name="keywords"[^>]*>/i,
+      post.category ? `<meta name="keywords" content="${escapeHtmlAttr(post.category)}">` : ''
+    );
     out = out.replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${escapeHtmlAttr(post.title)}">`);
     out = out.replace(/<meta\s+property="og:type"[^>]*>/i, '<meta property="og:type" content="article">');
     out = out.replace(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}">`);
@@ -686,6 +745,7 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null 
     const extraMeta = [
       `<meta name="twitter:card" content="${post.photo ? 'summary_large_image' : 'summary'}">`,
       `<meta name="twitter:title" content="${escapeHtmlAttr(post.title)}">`,
+      `<meta name="twitter:description" content="${escapeHtmlAttr(desc)}">`,
       post.photo ? `<meta name="twitter:image" content="${escapeHtmlAttr(post.photo)}">` : '',
       post.author ? `<meta property="article:author" content="${escapeHtmlAttr(post.author)}">` : '',
       post.isoDate ? `<meta property="article:published_time" content="${escapeHtmlAttr(post.isoDate)}">` : '',
@@ -694,17 +754,53 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null 
       '@context': 'https://schema.org',
       '@type': 'BlogPosting',
       headline: post.title,
+      description: desc,
       url: canonicalUrl,
       mainEntityOfPage: canonicalUrl,
+      ...(post.category ? { articleSection: post.category } : {}),
+      ...(docContent && docContent.wordCount > 0 ? { wordCount: docContent.wordCount } : {}),
       ...(post.isoDate ? { datePublished: post.isoDate } : (post.date ? { datePublished: post.date } : {})),
-      ...(post.author ? { author: { '@type': 'Person', name: post.author } } : {}),
-      ...(post.photo ? { image: post.photo } : {}),
-      publisher: { '@type': 'Organization', name: 'Waymark' },
+      ...(post.author ? {
+        author: {
+          '@type': 'Person',
+          name: post.author,
+          url: /^https?:\/\//i.test(post.authorUrl || '') ? post.authorUrl : indexUrl,
+        },
+      } : {}),
+      ...(post.photo ? {
+        image: {
+          '@type': 'ImageObject',
+          url: post.photo,
+          width: 1280,
+          height: 720,
+        },
+      } : {}),
+      publisher: {
+        '@type': 'Organization',
+        name: blogTitle,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${pathPrefix}/assets/logo.svg`,
+        },
+      },
     };
     const safeLd = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
     extraMeta.push(`<script id="blog-json-ld" type="application/ld+json">${safeLd}</script>`);
     out = out.replace('</head>', `  ${extraMeta.join('\n  ')}\n</head>`);
+
+    const ssrArticle = renderSsrArticleHtml({
+      post,
+      docContent,
+      indexUrl,
+      blogTitle,
+    });
+    if (ssrArticle) {
+      out = out.replace(/<body\b[^>]*>/i, (m) => `${m}\n${ssrArticle}`);
+    }
   } else if (publishedPosts.length > 0) {
+    const idxDesc = `Published articles on ${blogTitle}`;
+    out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(blogTitle)} — Waymark</title>`);
+    out = out.replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${escapeHtmlAttr(idxDesc)}">`);
     const items = publishedPosts
       .map((p) => `<li><a href="${escapeHtmlAttr(`${basePath}/public/${sheetId}/post/${p.docId}`)}">${escapeHtmlAttr(p.title)}</a></li>`)
       .join('');
@@ -777,25 +873,36 @@ router.get('/public/:sheetId/news-sitemap.xml', async (req, res) => {
 
 router.get('/public/:sheetId/rss.xml', async (req, res) => {
   const { sheetId } = req.params;
-  const blogData = await fetchPublicBlogPosts(sheetId);
-  if (!blogData) return res.status(404).type('text/plain').send('Blog not found');
   const origin = getPublicOrigin(req);
+  const blogData = await fetchPublicBlogPosts(sheetId, { origin });
+  if (!blogData) return res.status(404).type('text/plain').send('Blog not found');
   const indexUrl = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
   const rssUrl = `${indexUrl}/rss.xml`;
   const published = blogData.posts
     .filter((p) => p.published)
     .slice()
     .sort((a, b) => (b.isoDate || b.date || '').localeCompare(a.isoDate || a.date || ''));
-  const itemsXml = published.map((p) => {
+  const docContents = await Promise.all(
+    published.slice(0, 15).map((p) => fetchPublicDocContent(p.docId, { isLocal: config.WAYMARK_LOCAL }).catch(() => null))
+  );
+  const itemsXml = published.map((p, i) => {
+    const docContent = i < docContents.length ? docContents[i] : null;
     const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
     const pubDate = p.isoDate ? new Date(p.isoDate).toUTCString() : '';
-    const summary = [p.category, p.author ? `By ${p.author}` : ''].filter(Boolean).join(' · ') || p.title;
+    const summary = p.summary
+      || (docContent && docContent.excerpt)
+      || [p.category, p.author ? `By ${p.author}` : ''].filter(Boolean).join(' · ')
+      || p.title;
+    const heroHtml = p.photo ? `<p><img src="${escapeHtmlAttr(p.photo)}" alt="${escapeHtmlAttr(p.title)}"></p>` : '';
+    const fullHtml = docContent && docContent.html ? `${heroHtml}${docContent.html}` : '';
+    const safeCdata = fullHtml ? fullHtml.replace(/\]\]>/g, ']]]]><![CDATA[>') : '';
     return [
       '    <item>',
       `      <title>${escapeXml(p.title)}</title>`,
       `      <link>${escapeXml(postUrl)}</link>`,
       `      <guid isPermaLink="true">${escapeXml(postUrl)}</guid>`,
       `      <description>${escapeXml(summary)}</description>`,
+      safeCdata ? `      <content:encoded><![CDATA[${safeCdata}]]></content:encoded>` : '',
       pubDate ? `      <pubDate>${escapeXml(pubDate)}</pubDate>` : '',
       p.category ? `      <category>${escapeXml(p.category)}</category>` : '',
       p.photo ? `      <media:content url="${escapeXml(p.photo)}" medium="image" />` : '',
@@ -803,22 +910,25 @@ router.get('/public/:sheetId/rss.xml', async (req, res) => {
       '    </item>',
     ].filter(Boolean).join('\n');
   }).join('\n');
-  const rss = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">\n  <channel>\n    <title>${escapeXml(blogData.title || 'Waymark Blog')}</title>\n    <link>${escapeXml(indexUrl)}</link>\n    <description>Published posts on Waymark</description>\n    <atom:link href="${escapeXml(rssUrl)}" rel="self" type="application/rss+xml" />\n    <atom:link href="${escapeXml(WEBSUB_HUB_URL)}" rel="hub" />\n${itemsXml}\n  </channel>\n</rss>\n`;
+  const rss = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/">\n  <channel>\n    <title>${escapeXml(blogData.title || 'Waymark Blog')}</title>\n    <link>${escapeXml(indexUrl)}</link>\n    <description>Published posts on Waymark</description>\n    <atom:link href="${escapeXml(rssUrl)}" rel="self" type="application/rss+xml" />\n    <atom:link href="${escapeXml(WEBSUB_HUB_URL)}" rel="hub" />\n${itemsXml}\n  </channel>\n</rss>\n`;
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.type('application/rss+xml').send(rss);
 });
 
 router.get('/public/:sheetId/feed.json', async (req, res) => {
   const { sheetId } = req.params;
-  const blogData = await fetchPublicBlogPosts(sheetId);
-  if (!blogData) return res.status(404).json({ error: 'Blog not found' });
   const origin = getPublicOrigin(req);
+  const blogData = await fetchPublicBlogPosts(sheetId, { origin });
+  if (!blogData) return res.status(404).json({ error: 'Blog not found' });
   const indexUrl = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
   const feedUrl = `${indexUrl}/feed.json`;
   const published = blogData.posts
     .filter((p) => p.published)
     .slice()
     .sort((a, b) => (b.isoDate || b.date || '').localeCompare(a.isoDate || a.date || ''));
+  const docContents = await Promise.all(
+    published.slice(0, 15).map((p) => fetchPublicDocContent(p.docId, { isLocal: config.WAYMARK_LOCAL }).catch(() => null))
+  );
   const feed = {
     version: 'https://jsonfeed.org/version/1.1',
     title: blogData.title || 'Waymark Blog',
@@ -826,14 +936,19 @@ router.get('/public/:sheetId/feed.json', async (req, res) => {
     feed_url: feedUrl,
     description: 'Published posts on Waymark',
     hubs: [{ type: 'WebSub', url: WEBSUB_HUB_URL }],
-    items: published.map((p) => {
+    items: published.map((p, i) => {
+      const docContent = i < docContents.length ? docContents[i] : null;
       const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
-      const summary = [p.category, p.author ? `By ${p.author}` : ''].filter(Boolean).join(' · ') || p.title;
+      const summary = p.summary
+        || (docContent && docContent.excerpt)
+        || [p.category, p.author ? `By ${p.author}` : ''].filter(Boolean).join(' · ')
+        || p.title;
       return {
         id: postUrl,
         url: postUrl,
         title: p.title,
         summary,
+        ...(docContent && docContent.html ? { content_html: docContent.html } : {}),
         ...(p.photo ? { image: p.photo, banner_image: p.photo } : {}),
         ...(p.isoDate ? { date_published: p.isoDate } : {}),
         ...(p.author ? { authors: [{ name: p.author }] } : {}),
@@ -845,12 +960,51 @@ router.get('/public/:sheetId/feed.json', async (req, res) => {
   res.type('application/feed+json').send(JSON.stringify(feed, null, 2));
 });
 
+router.post('/api/public-blog/notify', async (req, res) => {
+  const sheetId = String(req.body?.sheetId || '').trim();
+  if (!SAFE_SHEET_ID_RE.test(sheetId)) {
+    return res.status(400).json({ error: 'Invalid sheetId' });
+  }
+  const now = Date.now();
+  const lastAt = _notifyRateLimit.get(sheetId) || 0;
+  if ((now - lastAt) < NOTIFY_RATE_LIMIT_MS) {
+    return res.status(429).json({ error: 'Rate limit exceeded; retry in 60s' });
+  }
+  _notifyRateLimit.set(sheetId, now);
+
+  const origin = config.PUBLIC_SITE_ORIGIN || getPublicOrigin(req);
+  const blogData = await fetchPublicBlogPosts(sheetId, { origin, forceRefresh: true });
+  if (!blogData) {
+    return res.status(404).json({ error: 'Public blog sheet not found' });
+  }
+  const published = blogData.posts.filter((p) => p.published);
+  const pathPrefix = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
+  const postUrls = published.map((p) => `${pathPrefix}/post/${encodeURIComponent(p.docId)}`);
+  const notified = await notifyBlogSyndication({
+    origin,
+    basePath,
+    sheetId,
+    newPostUrls: postUrls,
+    indexNowKey: config.INDEXNOW_KEY,
+    isLocal: config.WAYMARK_LOCAL,
+    force: true,
+  });
+  return res.json({ ok: true, sheetId, publishedCount: published.length, notified });
+});
+
 router.get('/public/:sheetId/post/:docId', async (req, res) => {
   const { sheetId, docId } = req.params;
   const { html } = buildIndexHtml(req);
   try {
-    const blogData = await fetchPublicBlogPosts(sheetId);
-    const enriched = applyPublicBlogSeo(html, { req, sheetId, docId, blogData });
+    const origin = getPublicOrigin(req);
+    const blogData = await fetchPublicBlogPosts(sheetId, { origin });
+    const publishedPost = blogData && blogData.posts
+      ? blogData.posts.find((p) => p.published && p.docId === docId)
+      : null;
+    const docContent = publishedPost
+      ? await fetchPublicDocContent(docId, { isLocal: config.WAYMARK_LOCAL })
+      : null;
+    const enriched = applyPublicBlogSeo(html, { req, sheetId, docId, blogData, docContent });
     return sendIndexHtml(res, enriched);
   } catch {
     return sendIndexHtml(res, html);
@@ -861,7 +1015,7 @@ router.get('/public/:sheetId', async (req, res) => {
   const { sheetId } = req.params;
   const { html } = buildIndexHtml(req);
   try {
-    const blogData = await fetchPublicBlogPosts(sheetId);
+    const blogData = await fetchPublicBlogPosts(sheetId, { origin: getPublicOrigin(req) });
     const enriched = applyPublicBlogSeo(html, { req, sheetId, blogData });
     return sendIndexHtml(res, enriched);
   } catch {
@@ -921,6 +1075,22 @@ app.listen(config.PORT, async () => {
 
   // Pre-warm the GitHub file tree in the background
   await githubSource.preWarm();
+
+  // Optional background watcher for watched public blog sheets (detects new Published posts automatically)
+  if (!config.WAYMARK_LOCAL && config.PUBLIC_BLOG_WATCH_SHEETS.length > 0 && config.PUBLIC_SITE_ORIGIN) {
+    const watchOrigin = config.PUBLIC_SITE_ORIGIN;
+    const jitterMs = 10000 + Math.floor(Math.random() * 20000);
+    setTimeout(() => {
+      for (const id of config.PUBLIC_BLOG_WATCH_SHEETS) {
+        fetchPublicBlogPosts(id, { origin: watchOrigin }).catch(() => {});
+      }
+      setInterval(() => {
+        for (const id of config.PUBLIC_BLOG_WATCH_SHEETS) {
+          fetchPublicBlogPosts(id, { origin: watchOrigin, forceRefresh: true }).catch(() => {});
+        }
+      }, 15 * 60 * 1000).unref();
+    }, jitterMs).unref();
+  }
 });
 
 module.exports = app; // for testing

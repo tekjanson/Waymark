@@ -455,6 +455,8 @@ function showLogin() {
  * @param {boolean} [pathBased]  true when URL is path-based (no # fragment) for SEO
  */
 function enterPublicMode(hash, pathBased) {
+  const ssrEl = document.getElementById('ssr-blog-content');
+  if (ssrEl) ssrEl.remove();
   document.body.classList.add('waymark-public');
   loginScreen.classList.add('hidden');
   appScreen.classList.remove('hidden');

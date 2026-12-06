@@ -157,11 +157,25 @@ function injectPostMeta(post) {
     '@context': 'https://schema.org',
     '@type': 'BlogPosting',
     headline: post.title || '',
+    description: post.summary || undefined,
     datePublished: post.date || undefined,
-    author: post.author ? { '@type': 'Person', name: post.author } : undefined,
+    author: post.author
+      ? {
+          '@type': 'Person',
+          name: post.author,
+          ...(/^https?:\/\//i.test(post.authorUrl || '') ? { url: post.authorUrl } : {}),
+        }
+      : undefined,
     image: post.photo || undefined,
     url: canonicalUrl,
-    publisher: { '@type': 'Organization', name: 'Waymark' },
+    publisher: {
+      '@type': 'Organization',
+      name: 'Waymark',
+      logo: {
+        '@type': 'ImageObject',
+        url: window.location.origin + base + '/assets/logo.svg',
+      },
+    },
   };
   // Remove undefined keys (clean JSON)
   Object.keys(jsonLd).forEach(k => { if (jsonLd[k] === undefined) delete jsonLd[k]; });
@@ -485,6 +499,8 @@ async function showReader(docId, titleText, metaText, sheetId, postData) {
       title: titleText || '',
       date: postData && postData.date ? postData.date : '',
       author: postData && postData.author ? postData.author : '',
+      authorUrl: postData && postData.authorUrl ? postData.authorUrl : '',
+      summary: postData && postData.summary ? postData.summary : '',
       photo: postData && postData.photo ? postData.photo : '',
       sheetId: _currentSheetId,
       docId,
@@ -592,21 +608,25 @@ const definition = {
 
   columns(lower) {
     const cols = {
-      title:    -1,
-      doc:      -1,
-      date:     -1,
-      author:   -1,
-      category: -1,
-      status:   -1,
-      photo:    -1,
+      title:     -1,
+      doc:       -1,
+      date:      -1,
+      author:    -1,
+      authorUrl: -1,
+      category:  -1,
+      status:    -1,
+      photo:     -1,
+      summary:   -1,
     };
-    cols.title    = lower.findIndex(h => /^(title|headline|post|article)$/.test(h));
-    cols.doc      = lower.findIndex(h => /^(doc|document|google.?doc|article.?url|post.?url|doc.?link)$/.test(h));
-    cols.date     = lower.findIndex(h => /^(date|published.?on|posted|when|timestamp)$/.test(h));
-    cols.author   = lower.findIndex(h => /^(author|writer|by|from|creator|name)$/.test(h));
-    cols.category = lower.findIndex(h => /^(category|tag|topic|section|type)$/.test(h));
-    cols.status   = lower.findIndex(h => /^(status|state|visibility|published)$/.test(h));
-    cols.photo    = lower.findIndex(h => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
+    cols.title     = lower.findIndex(h => /^(title|headline|post|article)$/.test(h));
+    cols.doc       = lower.findIndex(h => /^(doc|document|google.?doc|article.?url|post.?url|doc.?link)$/.test(h));
+    cols.date      = lower.findIndex(h => /^(date|published.?on|posted|when|timestamp)$/.test(h));
+    cols.author    = lower.findIndex(h => /^(author|writer|by|from|creator|name)$/.test(h));
+    cols.authorUrl = lower.findIndex(h => /^(author.?url|author.?link|profile.?url|writer.?url)$/.test(h));
+    cols.category  = lower.findIndex(h => /^(category|tag|topic|section|type)$/.test(h));
+    cols.status    = lower.findIndex(h => /^(status|state|visibility|published)$/.test(h));
+    cols.photo     = lower.findIndex(h => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
+    cols.summary   = lower.findIndex(h => /^(summary|excerpt|description|subtitle|dek)$/.test(h));
     return cols;
   },
 
@@ -755,14 +775,16 @@ const definition = {
     const grid = el('div', { className: 'blog-grid' });
 
     rows.forEach((row, i) => {
-      const title    = cell(row, cols.title)    || '(Untitled)';
-      const docRaw   = cell(row, cols.doc);
-      const date     = cell(row, cols.date);
-      const author   = cell(row, cols.author);
-      const category = cell(row, cols.category);
-      const status   = blogStatus(cell(row, cols.status));
-      const photo    = cell(row, cols.photo);
-      const photoSrc = normalizeBlogPhotoUrl(photo);
+      const title     = cell(row, cols.title)    || '(Untitled)';
+      const docRaw    = cell(row, cols.doc);
+      const date      = cell(row, cols.date);
+      const author    = cell(row, cols.author);
+      const authorUrl = cell(row, cols.authorUrl);
+      const category  = cell(row, cols.category);
+      const status    = blogStatus(cell(row, cols.status));
+      const photo     = cell(row, cols.photo);
+      const summary   = cell(row, cols.summary);
+      const photoSrc  = normalizeBlogPhotoUrl(photo);
       const docId    = extractDocId(docRaw);
 
       const photoEl = photoSrc
@@ -788,7 +810,7 @@ const definition = {
           click() {
             if (!docId) return;
             const metaParts = [author, formatPostDate(date)].filter(Boolean);
-            showReader(docId, title, metaParts.join(' · '), sheetIdFromHash, { date, author, category, photo: photoSrc });
+            showReader(docId, title, metaParts.join(' · '), sheetIdFromHash, { date, author, authorUrl, category, photo: photoSrc, summary });
           },
         },
       }, [
@@ -836,14 +858,16 @@ const definition = {
       const pendingDocId = postMatch[1];
       const matchRow = rows.find(r => extractDocId(cell(r, cols.doc)) === pendingDocId);
       if (matchRow) {
-        const pTitle  = cell(matchRow, cols.title)  || '(Untitled)';
-        const pAuthor = cell(matchRow, cols.author);
-        const pDate   = cell(matchRow, cols.date);
-        const pPhoto  = normalizeBlogPhotoUrl(cell(matchRow, cols.photo));
-        const pCategory = cell(matchRow, cols.category);
-        const pMeta   = [pAuthor, formatPostDate(pDate)].filter(Boolean).join(' · ');
+        const pTitle     = cell(matchRow, cols.title)  || '(Untitled)';
+        const pAuthor    = cell(matchRow, cols.author);
+        const pAuthorUrl = cell(matchRow, cols.authorUrl);
+        const pDate      = cell(matchRow, cols.date);
+        const pPhoto     = normalizeBlogPhotoUrl(cell(matchRow, cols.photo));
+        const pCategory  = cell(matchRow, cols.category);
+        const pSummary   = cell(matchRow, cols.summary);
+        const pMeta      = [pAuthor, formatPostDate(pDate)].filter(Boolean).join(' · ');
         Promise.resolve().then(() => showReader(pendingDocId, pTitle, pMeta, sheetIdFromHash, {
-          date: pDate, author: pAuthor, category: pCategory, photo: pPhoto,
+          date: pDate, author: pAuthor, authorUrl: pAuthorUrl, category: pCategory, photo: pPhoto, summary: pSummary,
         }));
       } else {
         Promise.resolve().then(() => showReader(pendingDocId, '', '', sheetIdFromHash, {}));

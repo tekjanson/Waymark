@@ -51,6 +51,14 @@ const config = {
 
   FLEET_WEBHOOK_URL: process.env.FLEET_WEBHOOK_URL || '',
 
+  // Public blog syndication & automated discovery (optional, 100% generic)
+  INDEXNOW_KEY: (process.env.INDEXNOW_KEY || '').trim(),
+  PUBLIC_SITE_ORIGIN: (process.env.PUBLIC_SITE_ORIGIN || '').trim().replace(/\/+$/, ''),
+  PUBLIC_BLOG_WATCH_SHEETS: (process.env.PUBLIC_BLOG_WATCH_SHEETS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+
   SCOPES: [
     'openid',
     'email',

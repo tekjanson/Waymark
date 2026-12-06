@@ -1,0 +1,16 @@
+{
+  "workflows": [
+    {
+      "id": "public-blog-ssr-and-syndication",
+      "user_intent": "Fetch, sanitize, and render public Google Doc blog posts for SSR/RSS and notify syndication hubs",
+      "trigger": "network.http:public_blog_request",
+      "steps": [
+        "validate:doc_id",
+        "external:fetch_public_google_doc",
+        "transform:sanitize_doc_html",
+        "external:notify_websub_and_indexnow"
+      ],
+      "outcome": "Sanitized SSR article HTML, metadata, and syndication pings delivered statelessly"
+    }
+  ]
+}
