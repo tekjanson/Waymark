@@ -1044,3 +1044,55 @@ test('inline data-URI images in exported Google Doc HTML render inside the blog 
   await expect(readerImg).toBeVisible();
   await expect(readerImg).toHaveAttribute('src', /^data:image\/gif;base64,/);
 });
+
+/* ---- Google Discover & SSR SEO / Sitemap / RSS ---- */
+
+test('robots meta tag includes max-image-preview:large for Google Discover', async ({ page }) => {
+  await setupApp(page);
+  const content = await page.locator('meta[name="robots"]').getAttribute('content');
+  expect(content).toContain('max-image-preview:large');
+});
+
+test('public blog sitemap.xml lists published posts with image tags and excludes drafts', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/sitemap.xml');
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('xml');
+  const xml = await res.text();
+  expect(xml).toContain('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms');
+  expect(xml).toContain('<image:loc>https://images.unsplash.com/photo-1611532736597-de2d4265fba3?w=1200</image:loc>');
+  // Draft post must NOT be exposed in sitemap.xml
+  expect(xml).not.toContain('1mNoPqrFakeDocIdForRoadmapBlogPostEntry');
+});
+
+test('public blog rss.xml lists published posts with media cover and excludes drafts', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/rss.xml');
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('rss+xml');
+  const rss = await res.text();
+  expect(rss).toContain('<title>Getting Started with Waymark</title>');
+  expect(rss).toContain('<media:content url="https://images.unsplash.com/photo-1611532736597-de2d4265fba3?w=1200" medium="image" />');
+  expect(rss).not.toContain('Upcoming Features Roadmap');
+});
+
+test('SSR HTML for /public/:sheetId/post/:docId injects canonical, og:image, twitter:card, and BlogPosting JSON-LD', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms');
+  expect(res.status()).toBe(200);
+  const html = await res.text();
+  expect(html).toContain('<title>Getting Started with Waymark — Waymark</title>');
+  expect(html).toContain('<link id="blog-canonical-link" rel="canonical" href="');
+  expect(html).toContain('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms">');
+  expect(html).toContain('<meta property="og:type" content="article">');
+  expect(html).toContain('<meta property="og:image" content="https://images.unsplash.com/photo-1611532736597-de2d4265fba3?w=1200">');
+  expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+  expect(html).toContain('"@type":"BlogPosting"');
+  expect(html).toContain('rel="alternate" type="application/rss+xml"');
+});
+
+test('SSR HTML for /public/:sheetId index includes noscript links to published posts', async ({ request }) => {
+  const res = await request.get('/public/sheet-062');
+  expect(res.status()).toBe(200);
+  const html = await res.text();
+  expect(html).toContain('<noscript><nav aria-label="Published posts">');
+  expect(html).toContain('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms');
+  expect(html).not.toContain('1mNoPqrFakeDocIdForRoadmapBlogPostEntry');
+});

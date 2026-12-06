@@ -133,7 +133,7 @@ function safeJsString(val) {
 // Never used in local mode where source files change during development.
 const _htmlCacheByRef = new Map();
 
-function serveIndex(req, res) {
+function buildIndexHtml(req) {
   // Determine the ref for THIS specific user's request.
   const currentRef = config.WAYMARK_LOCAL ? config.GITHUB_REF : getRefForRequest(req);
 
@@ -142,9 +142,7 @@ function serveIndex(req, res) {
     const sha = githubSource.getContentShaForRef(currentRef);
     const cached = _htmlCacheByRef.get(currentRef);
     if (sha && cached && sha === cached.sha) {
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-      if (gitHash) res.setHeader('X-Waymark-Hash', gitHash);
-      return res.type('html').send(cached.html);
+      return { html: cached.html, currentRef };
     }
   }
   // Read index.html from the git checkout for this user's ref, fall back to local file
@@ -211,13 +209,21 @@ function serveIndex(req, res) {
     const sha = githubSource.getContentShaForRef(currentRef);
     if (sha) _htmlCacheByRef.set(currentRef, { sha, html });
   }
+  return { html, currentRef };
+}
 
+function sendIndexHtml(res, html) {
   // Vary: Cookie ensures any caching layer (proxy, CDN) keys responses
   // on the user's cookies — preventing User A's ref from being served to User B.
   res.setHeader('Vary', 'Cookie');
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   if (gitHash) res.setHeader('X-Waymark-Hash', gitHash);
   res.type('html').send(html);
+}
+
+function serveIndex(req, res) {
+  const { html } = buildIndexHtml(req);
+  sendIndexHtml(res, html);
 }
 
 /* ---------- Server-injected settings version sync ---------- */
@@ -449,6 +455,341 @@ router.post('/api/fetch-url', async (req, res) => {
 app.set('githubSource', githubSource);
 
 setupAuth(router);
+
+/* ---------- Public Blog SSR SEO, Sitemap & RSS ---------- */
+
+const _publicBlogCache = new Map();
+const PUBLIC_BLOG_CACHE_TTL_MS = 5 * 60 * 1000;
+const PUBLIC_BLOG_CACHE_MAX = 50;
+const SAFE_SHEET_ID_RE = /^[a-zA-Z0-9_-]{5,64}$/;
+
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeXml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function parseCsvRows(csvText) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  const text = String(csvText || '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function extractDriveIdServer(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  const fileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileMatch) return fileMatch[1];
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname === 'drive.google.com' &&
+        (u.pathname === '/open' || u.pathname === '/uc' || u.pathname === '/thumbnail')) {
+      return u.searchParams.get('id');
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function normalizeBlogPhotoServer(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const id = extractDriveIdServer(trimmed);
+  return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1280` : trimmed;
+}
+
+function extractDocIdServer(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  const slashD = trimmed.match(/\/d\/([a-zA-Z0-9_-]{20,44})/);
+  if (slashD) return slashD[1];
+  if (/^[a-zA-Z0-9_-]{20,44}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+function isPublishedStatusServer(v) {
+  return /^(published|public|live|yes|true|done)$/i.test(String(v || '').trim());
+}
+
+function parseBlogRowsToPosts(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return [];
+  const lower = rows[0].map((h) => String(h || '').trim().toLowerCase());
+  const titleIdx = lower.findIndex((h) => /^(title|headline|post|article)$/.test(h));
+  const docIdx = lower.findIndex((h) => /^(doc|document|google.?doc|article.?url|post.?url|doc.?link)$/.test(h));
+  if (titleIdx < 0 || docIdx < 0) return [];
+  const dateIdx = lower.findIndex((h) => /^(date|published.?on|posted|when|timestamp)$/.test(h));
+  const authorIdx = lower.findIndex((h) => /^(author|writer|by|from|creator|name)$/.test(h));
+  const catIdx = lower.findIndex((h) => /^(category|tag|topic|section|type)$/.test(h));
+  const statusIdx = lower.findIndex((h) => /^(status|state|visibility|published)$/.test(h));
+  const photoIdx = lower.findIndex((h) => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
+
+  const posts = [];
+  for (const row of rows.slice(1)) {
+    const title = String(row[titleIdx] || '').trim().replace(/\s+/g, ' ');
+    const docId = extractDocIdServer(row[docIdx]);
+    if (!title || !docId) continue;
+    const rawDate = dateIdx >= 0 ? String(row[dateIdx] || '').trim() : '';
+    let isoDate = '';
+    if (rawDate) {
+      const parsed = new Date(rawDate);
+      if (!Number.isNaN(parsed.getTime())) isoDate = parsed.toISOString();
+    }
+    posts.push({
+      title,
+      docId,
+      date: rawDate,
+      isoDate,
+      author: authorIdx >= 0 ? String(row[authorIdx] || '').trim() : '',
+      category: catIdx >= 0 ? String(row[catIdx] || '').trim() : '',
+      published: statusIdx >= 0 ? isPublishedStatusServer(row[statusIdx]) : false,
+      photo: photoIdx >= 0 ? normalizeBlogPhotoServer(row[photoIdx]) : '',
+    });
+  }
+  return posts;
+}
+
+async function fetchPublicBlogPosts(sheetId) {
+  if (!SAFE_SHEET_ID_RE.test(String(sheetId || ''))) return null;
+
+  if (config.WAYMARK_LOCAL) {
+    const fixturesDir = path.join(__dirname, '..', 'tests', 'fixtures', 'sheets');
+    try {
+      for (const file of fs.readdirSync(fixturesDir)) {
+        if (!file.endsWith('.json')) continue;
+        const data = JSON.parse(fs.readFileSync(path.join(fixturesDir, file), 'utf-8'));
+        if (data && data.id === sheetId && Array.isArray(data.values)) {
+          return { sheetId, title: data.title || 'Waymark Blog', posts: parseBlogRowsToPosts(data.values) };
+        }
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  const cached = _publicBlogCache.get(sheetId);
+  if (cached && (Date.now() - cached.fetchedAt) < PUBLIC_BLOG_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const https = require('https');
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv`;
+  const csvText = await new Promise((resolve) => {
+    const req = https.get(csvUrl, { timeout: 5000 }, (resp) => {
+      if (resp.statusCode !== 200 || !/text\/csv/i.test(resp.headers['content-type'] || '')) {
+        resp.resume();
+        return resolve(null);
+      }
+      const chunks = [];
+      let total = 0;
+      resp.on('data', (chunk) => {
+        total += chunk.length;
+        if (total <= 1024 * 1024) chunks.push(chunk);
+      });
+      resp.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+  if (!csvText) return null;
+
+  const data = { sheetId, title: 'Waymark Blog', posts: parseBlogRowsToPosts(parseCsvRows(csvText)) };
+  if (_publicBlogCache.size >= PUBLIC_BLOG_CACHE_MAX) {
+    const oldestKey = _publicBlogCache.keys().next().value;
+    if (oldestKey) _publicBlogCache.delete(oldestKey);
+  }
+  _publicBlogCache.set(sheetId, { fetchedAt: Date.now(), data });
+  return data;
+}
+
+function getPublicOrigin(req) {
+  const protoHeader = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const proto = (protoHeader === 'http' || protoHeader === 'https') ? protoHeader : 'https';
+  const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null }) {
+  const origin = getPublicOrigin(req);
+  const pathPrefix = `${origin}${basePath}`;
+  const indexUrl = `${pathPrefix}/public/${encodeURIComponent(sheetId)}`;
+  const rssUrl = `${indexUrl}/rss.xml`;
+  const posts = (blogData && Array.isArray(blogData.posts)) ? blogData.posts : [];
+  const publishedPosts = posts.filter((p) => p.published);
+  const post = docId ? publishedPosts.find((p) => p.docId === docId) : null;
+  const canonicalUrl = post ? `${indexUrl}/post/${encodeURIComponent(post.docId)}` : indexUrl;
+
+  let out = html.replace(
+    /<link\b[^>]*rel="canonical"[^>]*>/i,
+    `<link id="blog-canonical-link" rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}">`
+  );
+  out = out.replace(
+    '</head>',
+    `  <link rel="alternate" type="application/rss+xml" title="Blog RSS Feed" href="${escapeHtmlAttr(rssUrl)}">\n</head>`
+  );
+
+  if (post) {
+    const desc = [post.category, post.author ? `By ${post.author}` : ''].filter(Boolean).join(' · ') || 'Article on Waymark';
+    out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(post.title)} — Waymark</title>`);
+    out = out.replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${escapeHtmlAttr(post.title)}">`);
+    out = out.replace(/<meta\s+property="og:type"[^>]*>/i, '<meta property="og:type" content="article">');
+    out = out.replace(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}">`);
+    out = out.replace(/<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${escapeHtmlAttr(desc)}">`);
+    if (post.photo) {
+      out = out.replace(/<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${escapeHtmlAttr(post.photo)}">`);
+    }
+    const extraMeta = [
+      `<meta name="twitter:card" content="${post.photo ? 'summary_large_image' : 'summary'}">`,
+      `<meta name="twitter:title" content="${escapeHtmlAttr(post.title)}">`,
+      post.photo ? `<meta name="twitter:image" content="${escapeHtmlAttr(post.photo)}">` : '',
+      post.author ? `<meta property="article:author" content="${escapeHtmlAttr(post.author)}">` : '',
+      post.isoDate ? `<meta property="article:published_time" content="${escapeHtmlAttr(post.isoDate)}">` : '',
+    ].filter(Boolean);
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'BlogPosting',
+      headline: post.title,
+      url: canonicalUrl,
+      mainEntityOfPage: canonicalUrl,
+      ...(post.isoDate ? { datePublished: post.isoDate } : (post.date ? { datePublished: post.date } : {})),
+      ...(post.author ? { author: { '@type': 'Person', name: post.author } } : {}),
+      ...(post.photo ? { image: post.photo } : {}),
+      publisher: { '@type': 'Organization', name: 'Waymark' },
+    };
+    const safeLd = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
+    extraMeta.push(`<script id="blog-json-ld" type="application/ld+json">${safeLd}</script>`);
+    out = out.replace('</head>', `  ${extraMeta.join('\n  ')}\n</head>`);
+  } else if (publishedPosts.length > 0) {
+    const items = publishedPosts
+      .map((p) => `<li><a href="${escapeHtmlAttr(`${basePath}/public/${sheetId}/post/${p.docId}`)}">${escapeHtmlAttr(p.title)}</a></li>`)
+      .join('');
+    out = out.replace('</body>', `<noscript><nav aria-label="Published posts"><ul>${items}</ul></nav></noscript>\n</body>`);
+  }
+  return out;
+}
+
+router.get('/public/:sheetId/sitemap.xml', async (req, res) => {
+  const { sheetId } = req.params;
+  const blogData = await fetchPublicBlogPosts(sheetId);
+  if (!blogData) return res.status(404).type('text/plain').send('Blog not found');
+  const origin = getPublicOrigin(req);
+  const indexUrl = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
+  const published = blogData.posts.filter((p) => p.published);
+  const urlsXml = [
+    `  <url>\n    <loc>${escapeXml(indexUrl)}</loc>\n    <changefreq>daily</changefreq>\n  </url>`,
+    ...published.map((p) => {
+      const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
+      const parts = [
+        `  <url>`,
+        `    <loc>${escapeXml(postUrl)}</loc>`,
+        p.isoDate ? `    <lastmod>${escapeXml(p.isoDate.slice(0, 10))}</lastmod>` : '',
+        p.photo ? `    <image:image>\n      <image:loc>${escapeXml(p.photo)}</image:loc>\n      <image:title>${escapeXml(p.title)}</image:title>\n    </image:image>` : '',
+        `  </url>`,
+      ].filter(Boolean);
+      return parts.join('\n');
+    }),
+  ].join('\n');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${urlsXml}\n</urlset>\n`;
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.type('application/xml').send(xml);
+});
+
+router.get('/public/:sheetId/rss.xml', async (req, res) => {
+  const { sheetId } = req.params;
+  const blogData = await fetchPublicBlogPosts(sheetId);
+  if (!blogData) return res.status(404).type('text/plain').send('Blog not found');
+  const origin = getPublicOrigin(req);
+  const indexUrl = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
+  const published = blogData.posts
+    .filter((p) => p.published)
+    .slice()
+    .sort((a, b) => (b.isoDate || b.date || '').localeCompare(a.isoDate || a.date || ''));
+  const itemsXml = published.map((p) => {
+    const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
+    const pubDate = p.isoDate ? new Date(p.isoDate).toUTCString() : '';
+    return [
+      '    <item>',
+      `      <title>${escapeXml(p.title)}</title>`,
+      `      <link>${escapeXml(postUrl)}</link>`,
+      `      <guid isPermaLink="true">${escapeXml(postUrl)}</guid>`,
+      pubDate ? `      <pubDate>${escapeXml(pubDate)}</pubDate>` : '',
+      p.category ? `      <category>${escapeXml(p.category)}</category>` : '',
+      p.photo ? `      <media:content url="${escapeXml(p.photo)}" medium="image" />` : '',
+      '    </item>',
+    ].filter(Boolean).join('\n');
+  }).join('\n');
+  const rss = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">\n  <channel>\n    <title>${escapeXml(blogData.title || 'Waymark Blog')}</title>\n    <link>${escapeXml(indexUrl)}</link>\n    <description>Published posts on Waymark</description>\n${itemsXml}\n  </channel>\n</rss>\n`;
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.type('application/rss+xml').send(rss);
+});
+
+router.get('/public/:sheetId/post/:docId', async (req, res) => {
+  const { sheetId, docId } = req.params;
+  const { html } = buildIndexHtml(req);
+  try {
+    const blogData = await fetchPublicBlogPosts(sheetId);
+    const enriched = applyPublicBlogSeo(html, { req, sheetId, docId, blogData });
+    return sendIndexHtml(res, enriched);
+  } catch {
+    return sendIndexHtml(res, html);
+  }
+});
+
+router.get('/public/:sheetId', async (req, res) => {
+  const { sheetId } = req.params;
+  const { html } = buildIndexHtml(req);
+  try {
+    const blogData = await fetchPublicBlogPosts(sheetId);
+    const enriched = applyPublicBlogSeo(html, { req, sheetId, blogData });
+    return sendIndexHtml(res, enriched);
+  } catch {
+    return sendIndexHtml(res, html);
+  }
+});
 
 /* ---------- Static files ---------- */
 
