@@ -1725,7 +1725,7 @@ function extractDriveFileId(url) {
   try {
     const u = new URL(trimmed);
     if (u.hostname === 'drive.google.com' &&
-        (u.pathname === '/open' || u.pathname === '/uc')) {
+        (u.pathname === '/open' || u.pathname === '/uc' || u.pathname === '/thumbnail')) {
       return u.searchParams.get('id');
     }
   } catch { /* not a Drive URL */ }

@@ -1012,3 +1012,35 @@ test('columns() returns -1 for photo when column absent', async ({ page }) => {
   });
   expect(result).toBe(-1);
 });
+
+/* ---- Drive cover photo normalization & inline doc images ---- */
+
+test('normalizes Drive /file/d/{id}/view cover photo URLs to thumbnail endpoint', async ({ page }) => {
+  await setupApp(page);
+  await page.evaluate(async () => {
+    const { default: def } = await import('/js/templates/blog.js');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const rows = [
+      ['Drive Photo Post', '1fakeDocIdForDrivePhoto001', '2026-12-06', 'Jamie Levine', 'Tech', 'Published', 'https://drive.google.com/file/d/abc123XYZ9876543210/view?usp=sharing'],
+    ];
+    const cols = { title: 0, doc: 1, date: 2, author: 3, category: 4, status: 5, photo: 6 };
+    def.render(host, rows, cols, { _totalColumns: 7 });
+  });
+  const img = page.locator('.blog-card-photo').first();
+  await expect(img).toHaveAttribute('src', 'https://drive.google.com/thumbnail?id=abc123XYZ9876543210&sz=w1280');
+});
+
+test('inline data-URI images in exported Google Doc HTML render inside the blog reader', async ({ page }) => {
+  await setupApp(page);
+  await page.evaluate(() => {
+    window.__WAYMARK_MOCK_EXPORT_HTML = '<html><body><h1>Inline Image Test</h1><p><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Tiny inline test"></p></body></html>';
+  });
+  await navigateToSheet(page, 'sheet-062');
+  await page.waitForSelector('.blog-card', { timeout: 5000 });
+  await page.click('.blog-card:first-child');
+  await page.waitForSelector('.blog-reader-overlay:not(.hidden)', { timeout: 3000 });
+  const readerImg = page.locator('.blog-reader-article img').first();
+  await expect(readerImg).toBeVisible();
+  await expect(readerImg).toHaveAttribute('src', /^data:image\/gif;base64,/);
+});

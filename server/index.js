@@ -74,7 +74,7 @@ app.use((_req, res, next) => {
         // can configure a local webhook URL via the ⚙️ button on any deployment.
         "connect-src 'self' ws://localhost:9001 http://localhost:* http://127.0.0.1:* https://www.googleapis.com https://sheets.googleapis.com https://oauth2.googleapis.com https://drive.googleapis.com https://generativelanguage.googleapis.com https://docs.google.com https://api.openai.com",
         "frame-src https://docs.google.com",
-        "img-src 'self' https://*.googleusercontent.com https://drive.google.com data:",
+        "img-src 'self' https://*.googleusercontent.com https://drive.google.com data: blob:",
         "style-src 'self' 'unsafe-inline'",
       ].join('; ')
     );

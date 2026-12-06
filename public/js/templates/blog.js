@@ -5,7 +5,7 @@
    using the Google Docs publish URL in a sandboxed iframe.
    ============================================================ */
 
-import { getRaw, setRaw, el, cell, registerTemplate, delegateEvent, showToast, getUserName, createGoogleDoc, exportDocAsHtml, exportDocAsHtmlPublic, copyToClipboard } from './shared.js';
+import { getRaw, setRaw, el, cell, registerTemplate, delegateEvent, showToast, getUserName, createGoogleDoc, exportDocAsHtml, exportDocAsHtmlPublic, copyToClipboard, extractDriveFileId, loadDriveImage } from './shared.js';
 
 /* ---------- Helpers ---------- */
 
@@ -50,6 +50,21 @@ export function docEmbedUrl(docId) {
  */
 export function docOpenUrl(docId) {
   return `https://docs.google.com/document/d/${docId}/edit`;
+}
+
+/**
+ * Normalize a blog cover photo URL so Google Drive sharing links
+ * (e.g. drive.google.com/file/d/{id}/view, /open?id=, /uc?id=)
+ * resolve directly to the Drive image thumbnail endpoint.
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+export function normalizeBlogPhotoUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  const fileId = extractDriveFileId(trimmed);
+  if (fileId) return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1280`;
+  return trimmed;
 }
 
 /**
@@ -747,11 +762,24 @@ const definition = {
       const category = cell(row, cols.category);
       const status   = blogStatus(cell(row, cols.status));
       const photo    = cell(row, cols.photo);
+      const photoSrc = normalizeBlogPhotoUrl(photo);
       const docId    = extractDocId(docRaw);
 
-      const photoEl = photo
-        ? el('img', { className: 'blog-card-photo', src: photo, alt: title, loading: 'lazy' })
+      const photoEl = photoSrc
+        ? el('img', { className: 'blog-card-photo', src: photoSrc, alt: title, loading: 'lazy' })
         : el('div', { className: 'blog-card-no-photo' }, ['⚠ No cover photo — required for Google News']);
+
+      if (photoSrc) {
+        const driveId = extractDriveFileId(photo);
+        if (driveId) {
+          let retried = false;
+          photoEl.addEventListener('error', () => {
+            if (retried || document.body.classList.contains('waymark-public')) return;
+            retried = true;
+            loadDriveImage(driveId, photoEl);
+          });
+        }
+      }
 
       const card = el('div', {
         className: `blog-card blog-card-${status}`,
@@ -760,7 +788,7 @@ const definition = {
           click() {
             if (!docId) return;
             const metaParts = [author, formatPostDate(date)].filter(Boolean);
-            showReader(docId, title, metaParts.join(' · '), sheetIdFromHash, { date, author, category, photo });
+            showReader(docId, title, metaParts.join(' · '), sheetIdFromHash, { date, author, category, photo: photoSrc });
           },
         },
       }, [
@@ -811,7 +839,7 @@ const definition = {
         const pTitle  = cell(matchRow, cols.title)  || '(Untitled)';
         const pAuthor = cell(matchRow, cols.author);
         const pDate   = cell(matchRow, cols.date);
-        const pPhoto  = cell(matchRow, cols.photo);
+        const pPhoto  = normalizeBlogPhotoUrl(cell(matchRow, cols.photo));
         const pCategory = cell(matchRow, cols.category);
         const pMeta   = [pAuthor, formatPostDate(pDate)].filter(Boolean).join(' · ');
         Promise.resolve().then(() => showReader(pendingDocId, pTitle, pMeta, sheetIdFromHash, {
