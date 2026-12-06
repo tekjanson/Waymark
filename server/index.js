@@ -658,6 +658,7 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null 
   const pathPrefix = `${origin}${basePath}`;
   const indexUrl = `${pathPrefix}/public/${encodeURIComponent(sheetId)}`;
   const rssUrl = `${indexUrl}/rss.xml`;
+  const jsonFeedUrl = `${indexUrl}/feed.json`;
   const posts = (blogData && Array.isArray(blogData.posts)) ? blogData.posts : [];
   const publishedPosts = posts.filter((p) => p.published);
   const post = docId ? publishedPosts.find((p) => p.docId === docId) : null;
@@ -669,7 +670,7 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null 
   );
   out = out.replace(
     '</head>',
-    `  <link rel="alternate" type="application/rss+xml" title="Blog RSS Feed" href="${escapeHtmlAttr(rssUrl)}">\n</head>`
+    `  <link rel="alternate" type="application/rss+xml" title="Blog RSS Feed" href="${escapeHtmlAttr(rssUrl)}">\n  <link rel="alternate" type="application/feed+json" title="Blog JSON Feed" href="${escapeHtmlAttr(jsonFeedUrl)}">\n</head>`
   );
 
   if (post) {
@@ -738,7 +739,9 @@ router.get('/public/:sheetId/sitemap.xml', async (req, res) => {
   res.type('application/xml').send(xml);
 });
 
-router.get('/public/:sheetId/rss.xml', async (req, res) => {
+const WEBSUB_HUB_URL = 'https://pubsubhubbub.appspot.com/';
+
+router.get('/public/:sheetId/news-sitemap.xml', async (req, res) => {
   const { sheetId } = req.params;
   const blogData = await fetchPublicBlogPosts(sheetId);
   if (!blogData) return res.status(404).type('text/plain').send('Blog not found');
@@ -748,23 +751,98 @@ router.get('/public/:sheetId/rss.xml', async (req, res) => {
     .filter((p) => p.published)
     .slice()
     .sort((a, b) => (b.isoDate || b.date || '').localeCompare(a.isoDate || a.date || ''));
+  const urlsXml = published.map((p) => {
+    const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
+    const pubDate = p.isoDate || (p.date ? `${p.date}T00:00:00Z` : new Date().toISOString());
+    const parts = [
+      '  <url>',
+      `    <loc>${escapeXml(postUrl)}</loc>`,
+      '    <news:news>',
+      '      <news:publication>',
+      `        <news:name>${escapeXml(blogData.title || 'Waymark Blog')}</news:name>`,
+      '        <news:language>en</news:language>',
+      '      </news:publication>',
+      `      <news:publication_date>${escapeXml(pubDate)}</news:publication_date>`,
+      `      <news:title>${escapeXml(p.title)}</news:title>`,
+      '    </news:news>',
+      p.photo ? `    <image:image>\n      <image:loc>${escapeXml(p.photo)}</image:loc>\n      <image:title>${escapeXml(p.title)}</image:title>\n    </image:image>` : '',
+      '  </url>',
+    ].filter(Boolean);
+    return parts.join('\n');
+  }).join('\n');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${urlsXml}\n</urlset>\n`;
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.type('application/xml').send(xml);
+});
+
+router.get('/public/:sheetId/rss.xml', async (req, res) => {
+  const { sheetId } = req.params;
+  const blogData = await fetchPublicBlogPosts(sheetId);
+  if (!blogData) return res.status(404).type('text/plain').send('Blog not found');
+  const origin = getPublicOrigin(req);
+  const indexUrl = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
+  const rssUrl = `${indexUrl}/rss.xml`;
+  const published = blogData.posts
+    .filter((p) => p.published)
+    .slice()
+    .sort((a, b) => (b.isoDate || b.date || '').localeCompare(a.isoDate || a.date || ''));
   const itemsXml = published.map((p) => {
     const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
     const pubDate = p.isoDate ? new Date(p.isoDate).toUTCString() : '';
+    const summary = [p.category, p.author ? `By ${p.author}` : ''].filter(Boolean).join(' · ') || p.title;
     return [
       '    <item>',
       `      <title>${escapeXml(p.title)}</title>`,
       `      <link>${escapeXml(postUrl)}</link>`,
       `      <guid isPermaLink="true">${escapeXml(postUrl)}</guid>`,
+      `      <description>${escapeXml(summary)}</description>`,
       pubDate ? `      <pubDate>${escapeXml(pubDate)}</pubDate>` : '',
       p.category ? `      <category>${escapeXml(p.category)}</category>` : '',
       p.photo ? `      <media:content url="${escapeXml(p.photo)}" medium="image" />` : '',
+      p.photo ? `      <enclosure url="${escapeXml(p.photo)}" type="image/jpeg" />` : '',
       '    </item>',
     ].filter(Boolean).join('\n');
   }).join('\n');
-  const rss = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">\n  <channel>\n    <title>${escapeXml(blogData.title || 'Waymark Blog')}</title>\n    <link>${escapeXml(indexUrl)}</link>\n    <description>Published posts on Waymark</description>\n${itemsXml}\n  </channel>\n</rss>\n`;
+  const rss = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">\n  <channel>\n    <title>${escapeXml(blogData.title || 'Waymark Blog')}</title>\n    <link>${escapeXml(indexUrl)}</link>\n    <description>Published posts on Waymark</description>\n    <atom:link href="${escapeXml(rssUrl)}" rel="self" type="application/rss+xml" />\n    <atom:link href="${escapeXml(WEBSUB_HUB_URL)}" rel="hub" />\n${itemsXml}\n  </channel>\n</rss>\n`;
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.type('application/rss+xml').send(rss);
+});
+
+router.get('/public/:sheetId/feed.json', async (req, res) => {
+  const { sheetId } = req.params;
+  const blogData = await fetchPublicBlogPosts(sheetId);
+  if (!blogData) return res.status(404).json({ error: 'Blog not found' });
+  const origin = getPublicOrigin(req);
+  const indexUrl = `${origin}${basePath}/public/${encodeURIComponent(sheetId)}`;
+  const feedUrl = `${indexUrl}/feed.json`;
+  const published = blogData.posts
+    .filter((p) => p.published)
+    .slice()
+    .sort((a, b) => (b.isoDate || b.date || '').localeCompare(a.isoDate || a.date || ''));
+  const feed = {
+    version: 'https://jsonfeed.org/version/1.1',
+    title: blogData.title || 'Waymark Blog',
+    home_page_url: indexUrl,
+    feed_url: feedUrl,
+    description: 'Published posts on Waymark',
+    hubs: [{ type: 'WebSub', url: WEBSUB_HUB_URL }],
+    items: published.map((p) => {
+      const postUrl = `${indexUrl}/post/${encodeURIComponent(p.docId)}`;
+      const summary = [p.category, p.author ? `By ${p.author}` : ''].filter(Boolean).join(' · ') || p.title;
+      return {
+        id: postUrl,
+        url: postUrl,
+        title: p.title,
+        summary,
+        ...(p.photo ? { image: p.photo, banner_image: p.photo } : {}),
+        ...(p.isoDate ? { date_published: p.isoDate } : {}),
+        ...(p.author ? { authors: [{ name: p.author }] } : {}),
+        ...(p.category ? { tags: [p.category] } : {}),
+      };
+    }),
+  };
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.type('application/feed+json').send(JSON.stringify(feed, null, 2));
 });
 
 router.get('/public/:sheetId/post/:docId', async (req, res) => {

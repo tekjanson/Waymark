@@ -1096,3 +1096,34 @@ test('SSR HTML for /public/:sheetId index includes noscript links to published p
   expect(html).toContain('/public/sheet-062/post/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms');
   expect(html).not.toContain('1mNoPqrFakeDocIdForRoadmapBlogPostEntry');
 });
+
+test('public blog rss.xml includes WebSub hub link and enclosure', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/rss.xml');
+  expect(res.status()).toBe(200);
+  const rss = await res.text();
+  expect(rss).toContain('<atom:link href="https://pubsubhubbub.appspot.com/" rel="hub" />');
+  expect(rss).toContain('<enclosure url="https://images.unsplash.com/photo-1611532736597-de2d4265fba3?w=1200" type="image/jpeg" />');
+});
+
+test('public blog news-sitemap.xml lists published posts with news tags and excludes drafts', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/news-sitemap.xml');
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('xml');
+  const xml = await res.text();
+  expect(xml).toContain('<news:news>');
+  expect(xml).toContain('<news:title>Getting Started with Waymark</news:title>');
+  expect(xml).toContain('<image:loc>https://images.unsplash.com/photo-1611532736597-de2d4265fba3?w=1200</image:loc>');
+  expect(xml).not.toContain('Upcoming Features Roadmap');
+});
+
+test('public blog feed.json returns JSON Feed 1.1 with WebSub hub and excludes drafts', async ({ request }) => {
+  const res = await request.get('/public/sheet-062/feed.json');
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('feed+json');
+  const feed = await res.json();
+  expect(feed.version).toBe('https://jsonfeed.org/version/1.1');
+  expect(feed.hubs?.[0]?.url).toBe('https://pubsubhubbub.appspot.com/');
+  expect(feed.items.length).toBe(4);
+  expect(feed.items.some((i) => i.title === 'Getting Started with Waymark' && i.image)).toBe(true);
+  expect(feed.items.some((i) => i.title === 'Upcoming Features Roadmap')).toBe(false);
+});
