@@ -9,8 +9,8 @@ const SAFE_INDEXNOW_KEY_RE = /^[a-zA-Z0-9-]{8,128}$/;
 const PUBLIC_DOC_CACHE_TTL_MS = 5 * 60 * 1000;
 const PUBLIC_DOC_NEGATIVE_TTL_MS = 60 * 1000;
 const PUBLIC_DOC_CACHE_MAX = 64;
-const MAX_DOC_BYTES = 512 * 1024;
-const HTTP_TIMEOUT_MS = 5000;
+const MAX_DOC_BYTES = 8 * 1024 * 1024;
+const HTTP_TIMEOUT_MS = 8000;
 
 const _publicDocCache = new Map();
 const _notifiedUrls = new Set();
@@ -81,11 +81,13 @@ function sanitizePublicDocHtml(rawHtml) {
   const bodyMatch = String(rawHtml || '').match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
   let work = bodyMatch ? bodyMatch[1] : String(rawHtml || '');
 
-  // Strip dangerous/non-content blocks completely before tag filtering
+  // Strip dangerous/non-content blocks and bulky base64 data URIs before token filtering
   work = work
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|noscript|iframe|object|embed|svg|form|head|title)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(input|meta|link|base)\b[^>]*>/gi, '');
+    .replace(/<(input|meta|link|base)\b[^>]*>/gi, '')
+    .replace(/\bsrc\s*=\s*"data:[^"]*"/gi, '')
+    .replace(/\bsrc\s*=\s*'data:[^']*'/gi, '');
 
   const out = [];
   const tokenRe = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>|([^<]+)/g;
@@ -207,16 +209,27 @@ function fetchHttpsTextWithRedirects(targetUrl, redirectsLeft = 3) {
 
       const chunks = [];
       let total = 0;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve(chunks.length ? Buffer.concat(chunks).toString('utf-8') : null);
+      };
       resp.on('data', (chunk) => {
+        if (settled) return;
         total += chunk.length;
-        if (total <= MAX_DOC_BYTES) chunks.push(chunk);
-        else req.destroy();
+        if (total <= MAX_DOC_BYTES) {
+          chunks.push(chunk);
+        } else {
+          finish();
+          req.destroy();
+        }
       });
-      resp.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
-      resp.on('error', () => resolve(null));
+      resp.on('end', finish);
+      resp.on('error', finish);
     });
     req.on('timeout', () => { req.destroy(); resolve(null); });
-    req.on('error', () => resolve(null));
+    req.on('error', () => { /* handled via resp or resolved if early */ });
   });
 }
 

@@ -1199,3 +1199,14 @@ test('interactive public reader removes SSR article container on boot', async ({
   const ssrCount = await page.locator('#ssr-blog-content').count();
   expect(ssrCount).toBe(0);
 });
+
+test('sanitizePublicDocHtml strips bulky base64 image URIs cleanly and preserves prose', async () => {
+  const { sanitizePublicDocHtml } = require('../../server/public-blog');
+  const hugeDataUri = 'data:image/png;base64,' + 'A'.repeat(200000);
+  const html = `<html><body><p>First real paragraph.</p><p><img src="${hugeDataUri}" alt="Big"></p><p>Second real paragraph.</p></body></html>`;
+  const result = sanitizePublicDocHtml(html);
+  expect(result.html).toContain('<p>First real paragraph.</p>');
+  expect(result.html).toContain('<p>Second real paragraph.</p>');
+  expect(result.html).not.toContain('data:image/png;base64');
+  expect(result.wordCount).toBe(6);
+});
