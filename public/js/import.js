@@ -386,6 +386,12 @@ const ROLE_LABELS = {
   'hr.approval': 'Approval Status (Pending, Approved, Paid, Declined)',
   'hr.manager': 'Manager',
   'hr.notes': 'Notes / Reason',
+  // Weight Tracker
+  'weight.date': 'Weigh-in Date',
+  'weight.weight': 'Body Weight (lbs/kg)',
+  'weight.unit': 'Unit (lbs / kg)',
+  'weight.bodyFat': 'Body Fat %',
+  'weight.notes': 'Notes',
 };
 
 /**
@@ -572,6 +578,14 @@ const CANONICAL_HEADERS = {
   'hr.requestType': 'Request Type', 'hr.days': 'Days',
   'hr.expense': 'Expense', 'hr.approval': 'Approval',
   'hr.manager': 'Manager', 'hr.notes': 'Notes',
+  // Notification
+  'notification.title': 'Title', 'notification.message': 'Message',
+  'notification.type': 'Type', 'notification.status': 'Status',
+  'notification.source': 'Source', 'notification.created': 'Created',
+  // Weight Tracker
+  'weight.date': 'Date', 'weight.weight': 'Weight',
+  'weight.unit': 'Unit', 'weight.bodyFat': 'Body Fat %',
+  'weight.notes': 'Notes',
 };
 
 /**

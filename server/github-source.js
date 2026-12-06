@@ -373,11 +373,11 @@ function createGitHubSource(opts) {
       // HTML: injected runtime config differs per env — never cache.
       res.setHeader('Cache-Control', 'no-store');
     } else if (filePath.endsWith('.css') || filePath.endsWith('.js') || filePath.endsWith('.mjs')) {
-      // JS/CSS on default ref: ETag-based conditional GET.  No Vary: Cookie →
-      // Cloudflare caches the file and answers If-None-Match → 304 without
-      // hitting Node.  res.sendFile() sets ETag from mtime+size, which changes
-      // on every re-extract (ref switch or new push).
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      // JS/CSS on default ref: ETag-based conditional GET.  Include no-store
+      // alongside no-cache, must-revalidate so Cloudflare does not clamp
+      // Browser Cache TTL to 4 hours (max-age=14400) while still letting the
+      // client/origin validate fresh bundles immediately on deploy.
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=3600');
     }

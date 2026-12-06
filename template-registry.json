@@ -1450,43 +1450,6 @@
       ]
     },
     {
-      "key": "passwords",
-      "name": "Password Manager",
-      "icon": "🔑",
-      "color": "#7c3aed",
-      "priority": 22,
-      "category": "Security",
-      "detectSignals": [
-        "password",
-        "passwd",
-        "secret",
-        "credential",
-        "site",
-        "service",
-        "username",
-        "login"
-      ],
-      "columnRoles": [
-        "site",
-        "username",
-        "password",
-        "url",
-        "category",
-        "notes"
-      ],
-      "interactive": true,
-      "interactionType": "inline-edit",
-      "interactionStates": [],
-      "exampleCount": 2,
-      "hasDirectoryView": false,
-      "fixtureIds": [
-        "sheet-069"
-      ],
-      "fixtureFiles": [
-        "passwords-personal"
-      ]
-    },
-    {
       "key": "agents",
       "name": "Agent Registry",
       "icon": "🤖",
@@ -1826,10 +1789,79 @@
       "fixtureFiles": [
         "hr-workspace"
       ]
+    },
+    {
+      "key": "rfi",
+      "name": "Construction RFI",
+      "icon": "📋",
+      "color": "#0284c7",
+      "priority": 25,
+      "category": "Operations",
+      "detectSignals": [
+        "rfi",
+        "rfi number",
+        "subject",
+        "status",
+        "assigned to",
+        "response due",
+        "official response"
+      ],
+      "columnRoles": [
+        "rfiNumber",
+        "subject",
+        "status",
+        "assignedTo",
+        "responseDue",
+        "officialResponse",
+        "note"
+      ],
+      "interactive": true,
+      "interactionType": "kanban-board",
+      "interactionStates": [
+        "Draft",
+        "Open",
+        "Pending",
+        "Closed"
+      ],
+      "exampleCount": 1,
+      "hasDirectoryView": true,
+      "fixtureIds": [],
+      "fixtureFiles": []
+    },
+    {
+      "key": "weight",
+      "name": "Weight Tracker",
+      "icon": "⚖️",
+      "color": "#06b6d4",
+      "priority": 22,
+      "category": "Health",
+      "detectSignals": [
+        "weight",
+        "weigh-in",
+        "body fat",
+        "bmi",
+        "lbs",
+        "kg",
+        "date"
+      ],
+      "columnRoles": [
+        "date",
+        "weight",
+        "unit",
+        "bodyFat",
+        "notes"
+      ],
+      "interactive": false,
+      "interactionType": "sparkline",
+      "interactionStates": [],
+      "exampleCount": 1,
+      "hasDirectoryView": false,
+      "fixtureIds": [],
+      "fixtureFiles": []
     }
   ],
   "nextSheetId": "sheet-087",
-  "totalTemplates": 46,
+  "totalTemplates": 47,
   "categories": [
     "Productivity",
     "Engineering",

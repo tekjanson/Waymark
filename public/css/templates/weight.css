@@ -1,0 +1,66 @@
+/* ============================================================
+   templates/weight.css — Weight Tracker template styles
+   ============================================================ */
+
+.weight-hero {
+  background: linear-gradient(135deg, #06b6d4, #3b82f6);
+  color: #fff;
+  padding: 20px 24px;
+  border-radius: 14px;
+  margin-bottom: 18px;
+}
+
+.weight-hero-title {
+  margin: 0 0 12px;
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.weight-hero-stats {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.weight-stat-value {
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.weight-stat-label {
+  font-size: 0.75rem;
+  opacity: 0.9;
+  margin-top: 2px;
+}
+
+.weight-sparkline {
+  margin: 0 0 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.weight-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.weight-th {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 2px solid var(--color-border);
+  font-size: 0.8rem;
+  color: var(--color-text-muted, #64748b);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.weight-td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.weight-td-strong {
+  font-weight: 600;
+}

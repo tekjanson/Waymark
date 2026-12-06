@@ -196,42 +196,14 @@ const createSheetProgress       = document.getElementById('create-sheet-progress
 const createSheetFolderDisplay  = document.getElementById('create-sheet-folder-display');
 const createSheetChooseFolderBtn = document.getElementById('create-sheet-choose-folder-btn');
 
-/* ---------- Legacy template headers fallback ---------- */
-const LEGACY_TEMPLATE_HEADERS = {
-  checklist:  ['Item', 'Status', 'Quantity', 'Notes'],
-  tracker:    ['Goal', 'Progress', 'Target', 'Notes'],
-  schedule:   ['Day', 'Time', 'Activity', 'Location'],
-  inventory:  ['Item', 'Quantity', 'Category', 'Expires'],
-  contacts:   ['Name', 'Phone', 'Email', 'Relationship'],
-  log:        ['Timestamp', 'Activity', 'Duration', 'Type'],
-  budget:     ['Description', 'Amount', 'Category', 'Date', 'Budget'],
-  kanban:     ['Task', 'Description', 'Stage', 'Project', 'Assignee', 'Priority', 'Due', 'Label', 'Note'],
-  habit:      ['Habit', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Streak'],
-  grading:    ['Student', 'Homework 1', 'Homework 2', 'Midterm', 'Final', 'Grade'],
-  timesheet:  ['Project', 'Client', 'Hours', 'Rate', 'Billable', 'Date'],
-  poll:       ['Option', 'Votes', 'Percent', 'Notes'],
-  changelog:  ['Version', 'Date', 'Type', 'What Changed'],
-  crm:        ['Company', 'Contact', 'Deal Stage', 'Value', 'Notes'],
-  meal:       ['Day', 'Meal', 'Recipe', 'Calories', 'Protein'],
-  travel:     ['Activity', 'Date', 'Location', 'Booking', 'Cost'],
-  roster:     ['Employee', 'Role', 'Shift', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-  recipe:     ['Recipe', 'Servings', 'Prep Time', 'Cook Time', 'Category', 'Difficulty', 'Quantity', 'Ingredient', 'Step', 'Source'],
-  floorplan:  ['Type', 'Label', 'Layer', 'X', 'Y', 'Width', 'Height', 'Length', 'Notes'],
-  testcases:  ['Test Case', 'Result', 'Expected', 'Actual', 'Priority', 'Notes'],
-};
-
 /**
  * Resolve headers used when creating a new sheet for a template.
- * Prefer the template's own defaultHeaders to keep create-sheet in sync
- * as new templates are added, with a legacy fallback map for older defs.
- * @param {string} key
+ * @param {string} _key
  * @param {object} tpl
  * @returns {string[]}
  */
-function getTemplateHeaders(key, tpl) {
-  const defaults = tpl && Array.isArray(tpl.defaultHeaders) ? tpl.defaultHeaders : null;
-  if (defaults && defaults.length > 0) return defaults;
-  return LEGACY_TEMPLATE_HEADERS[key] || [];
+function getTemplateHeaders(_key, tpl) {
+  return tpl && Array.isArray(tpl.defaultHeaders) ? tpl.defaultHeaders : [];
 }
 
 /* ---------- Navigation history ---------- */
@@ -1649,35 +1621,55 @@ function closeExamplesModal() {
   examplesModal.classList.add('hidden');
 }
 
+const CATEGORY_TO_TEMPLATE_KEY = {
+  'Checklists': 'checklist',
+  'Trackers': 'tracker',
+  'Schedules': 'schedule',
+  'Inventories': 'inventory',
+  'Contacts': 'contacts',
+  'Logs': 'log',
+  'Test Cases': 'testcases',
+  'Budgets': 'budget',
+  'Kanban': 'kanban',
+  'Habits': 'habit',
+  'Gradebook': 'grading',
+  'Timesheets': 'timesheet',
+  'Polls': 'poll',
+  'Changelogs': 'changelog',
+  'CRM': 'crm',
+  'Meal Plans': 'meal',
+  'Health': 'calorie',
+  'Home Plans': 'floorplan',
+  'Travel': 'travel',
+  'Rosters': 'roster',
+  'Recipes': 'recipe',
+  'Flows': 'flow',
+  'Social': 'social',
+  'Automation': 'automation',
+  'Guides': 'guide',
+  'Knowledge': 'knowledge',
+  'Notifications': 'notification',
+  'Strategy': 'okr',
+  'Projects': 'gantt',
+  'Monitoring': 'iot',
+  'Dev Worker': 'worker',
+  'Security': 'passwords',
+  'Community': 'linker',
+  'Marketing': 'marketing',
+  'Games': 'arcade',
+  'Blogs': 'blog',
+  'Photos': 'photos',
+  'Finance': 'ledger',
+  'Operations': 'sales',
+};
+
 function getCategoryIcon(categoryName) {
-  // Build a lookup: lowercase template name → icon (from live TEMPLATES)
-  const tpls = Object.values(TEMPLATES);
-  const byName = {};
-  for (const t of tpls) byName[t.name.toLowerCase()] = t.icon;
-
-  // Map category folder names to their template names
-  const CATEGORY_TO_TEMPLATE = {
-    'Checklists': 'checklist', 'Trackers': 'progress tracker',
-    'Schedules': 'schedule', 'Inventories': 'inventory',
-    'Contacts': 'contacts', 'Logs': 'activity log',
-    'Test Cases': 'test cases', 'Budgets': 'budget',
-    'Kanban': 'kanban board', 'Habits': 'habit tracker',
-    'Gradebook': 'gradebook', 'Timesheets': 'timesheet',
-    'Polls': 'poll / survey', 'Changelogs': 'changelog',
-    'CRM': 'crm', 'Meal Plans': 'meal planner',
-    'Travel': 'travel itinerary', 'Rosters': 'roster',
-    'Recipes': 'recipe', 'Flows': 'flow diagram',
-    'Social': 'social feed', 'Automation': 'automation',
-    'Guides': 'instruction guide', 'Knowledge': 'knowledge base',
-    'Notifications': 'notifications', 'Monitoring': 'iot sensor log',
-    'Projects': 'kanban board', 'Strategy': 'okr / goals',
-    'Security': 'password manager',
-  };
-
-  const mapped = CATEGORY_TO_TEMPLATE[categoryName];
-  if (mapped && byName[mapped]) return byName[mapped];
-  // Direct match (e.g. "CRM", "Gradebook")
-  if (byName[categoryName.toLowerCase()]) return byName[categoryName.toLowerCase()];
+  const mappedKey = CATEGORY_TO_TEMPLATE_KEY[categoryName];
+  if (mappedKey && TEMPLATES[mappedKey]?.icon) return TEMPLATES[mappedKey].icon;
+  const lower = categoryName.toLowerCase();
+  for (const t of Object.values(TEMPLATES)) {
+    if (t.name && t.name.toLowerCase() === lower) return t.icon;
+  }
   return '📋';
 }
 

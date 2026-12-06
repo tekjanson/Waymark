@@ -974,27 +974,25 @@ export const EXAMPLE_SHEETS = {
   /* ---- Marketing examples ---- */
   'Waymark Launch Campaign': {
     folder: 'Marketing',
-    headers: ['Campaign', 'Channel', 'Stage', 'Reach', 'Clicks', 'Leads', 'Conversions', 'Spend', 'Start Date', 'Notes'],
+    headers: ['Post', 'Platform', 'Status', 'Topic', 'Posted Date', 'Likes', 'Shares', 'Comments', 'Views', 'Link', 'Takeaway'],
     rows: [
-      ['Product Hunt Launch',       'Social',    'Complete',  '45000', '3200', '480', '120', '$500',  '2026-01-15', 'Featured on front page'],
-      ['Google Sheets Blog Post',   'Blog',      'Published', '12000', '1800', '220', '45',  '$200',  '2026-02-01', 'SEO-optimized tutorial'],
-      ['Twitter/X Thread Series',   'Social',    'Promoting', '28000', '1400', '95',  '22',  '$0',    '2026-02-10', 'Weekly tips thread'],
-      ['Email Drip Sequence',       'Email',     'Promoting', '5000',  '800',  '120', '35',  '$50',   '2026-02-15', '4-email onboarding'],
-      ['Google Ads - Templates',    'Paid Ads',  'Promoting', '85000', '2100', '180', '40',  '$1200', '2026-02-20', 'Targeting spreadsheet kws'],
-      ['SEO Landing Pages',         'SEO',       'Published', '32000', '4500', '350', '85',  '$300',  '2026-01-20', 'Template-specific pages'],
-      ['Reddit AMA r/productivity', 'Social',    'Measuring', '18000', '950',  '65',  '18',  '$0',    '2026-03-05', 'Cross-posted subs'],
-      ['YouTube Demo Video',        'Video',     'Creating',  '0',     '0',    '0',   '0',   '$150',  '2026-03-01', '3-min walkthrough'],
+      ['Show HN: Waymark — open source interactive views for Google Sheets', 'HN',       'Posted',    'Launch',    '2026-01-15', '340', '85',  '64', '18500', 'https://news.ycombinator.com', 'Technical walkthroughs outperformed taglines'],
+      ['How we turn plain spreadsheets into Kanban, Budgets & RFIs with zero lock-in', 'Blog', 'Posted', 'Story', '2026-02-01', '190', '42', '28', '12000', 'https://swiftirons.com/waymark', 'Show real before/after screenshots'],
+      ['5 spreadsheet workflows your team doesn’t need SaaS for anymore', 'Twitter',  'Posted',    'Templates', '2026-02-10', '280', '74',  '31', '28000', '', 'Punchy numbered list gets bookmarked'],
+      ['Zero-lock-in CRM & Sales Orders right inside Google Drive',       'LinkedIn', 'Posted',    'Operations','2026-02-18', '145', '19',  '22', '9400',  '', 'Decision makers engage with cost savings'],
+      ['Built a 12-game multiplayer Arcade template on top of Google Sheets + WebRTC', 'Reddit', 'Analyzing', 'Arcade', '2026-03-05', '410', '62', '89', '22400', '', 'Playable demo links drive huge dwell time'],
+      ['Waymark 3-Minute Demo Walkthrough',                               'YouTube',  'Drafting',  'Demo',      '2026-03-10', '0',   '0',   '0',  '0',     '', 'Lead with instant sheet switch in first 5s'],
     ],
   },
 
   'Content Marketing Calendar': {
     folder: 'Marketing',
-    headers: ['Campaign', 'Channel', 'Stage', 'Reach', 'Clicks', 'Leads', 'Conversions', 'Spend', 'Start Date', 'Notes'],
+    headers: ['Post', 'Platform', 'Status', 'Topic', 'Posted Date', 'Likes', 'Shares', 'Comments', 'Views', 'Link', 'Takeaway'],
     rows: [
-      ['Monthly Newsletter',       'Email',   'Published', '8000',  '1200', '90', '20',  '$30',  '2026-01-01', 'Sent 1st of month'],
-      ['Case Study: Budget Users',  'Blog',    'Planning',  '0',     '0',    '0',  '0',   '$0',   '',           'Interview 3 users'],
-      ['LinkedIn Thought Leadership','Social',  'Promoting', '15000', '400',  '30', '8',   '$0',   '2026-02-18', 'Weekly posts'],
-      ['Webinar: Sheets → Waymark', 'Video',   'Idea',      '0',     '0',    '0',  '0',   '$0',   '',           'Live demo event'],
+      ['January Community Roundup & New Templates',            'Email',    'Posted',   'Newsletter', '2026-01-01', '95',  '12', '14', '4200',  '', 'Include one concrete template tip'],
+      ['Customer Story: Replacing Paid ERP With Waymark Sheets', 'Blog',     'Drafting', 'Case Study', '2026-02-12', '0',   '0',  '0',  '0',     '', 'Quote real time saved per week'],
+      ['Why Google Sheets is the best local-first database you already own', 'LinkedIn', 'Ready', 'Opinion', '2026-02-20', '0', '0', '0', '0', '', 'End with a question for comments'],
+      ['Live Demo: Turning Sheets Into Interactive Dashboards','YouTube',  'Idea',     'Tutorial',   '',           '0',   '0',  '0',  '0',     '', 'Keep setup under 60 seconds'],
     ],
   },
 
@@ -1129,6 +1127,31 @@ export const EXAMPLE_SHEETS = {
       ['Maya Lin',     'Engineering', 'Staff Engineer',   'In',     'Travel Expense', '',  '245.50', 'Pending',  'Jamie Levine', 'Lab parts'],
       ['',             '',            '',                 '',       'PTO',            '2', '',       'Approved', '',             'Family trip'],
       ['Devon Brooks', 'Operations',  'Supply Chain Lead','Remote', 'Shipping Claim', '',  '88.00',  'Paid',     'Jamie Levine', 'Freight pickup'],
+    ],
+  },
+
+  /* ---- Construction RFI examples ---- */
+  'Building A RFIs': {
+    folder: 'Operations',
+    headers: ['RFI Number', 'Subject', 'Status', 'Assigned To', 'Response Due', 'Official Response', 'Note'],
+    rows: [
+      ['RFI-001', 'North footing rebar lap splice length clarification', 'Closed',  'Jordan Lee (SE)',   '2026-03-10', 'Use 48 bar diameters per detail S-402.', 'Field crew notified'],
+      ['RFI-002', 'Level 2 corridorfire damper actuator voltage',      'Pending', 'Priya Patel (MEP)', '2026-03-22', '', 'Waiting on Controls submittal'],
+      ['RFI-003', 'Curtain wall sill flashing anchor spacing',          'Open',    'Marcus Reid (Arch)','2026-03-25', '', 'Impacts West elevation framing'],
+      ['RFI-004', 'Rooftop unit curb vibration isolation pad spec',     'Draft',   'Priya Patel (MEP)', '2026-04-01', '', 'Drafting sketch attachment'],
+    ],
+  },
+
+  /* ---- Weight Tracker examples ---- */
+  'Weight Log': {
+    folder: 'Health',
+    headers: ['Date', 'Weight', 'Unit', 'Body Fat %', 'Notes'],
+    rows: [
+      ['2026-03-01', '182.4', 'lbs', '18.2%', 'Morning weigh-in, fasted'],
+      ['2026-03-04', '181.6', 'lbs', '18.0%', 'Post-run'],
+      ['2026-03-08', '180.9', 'lbs', '17.8%', 'Hit hydration goal'],
+      ['2026-03-11', '180.2', 'lbs', '17.6%', 'Steady trend'],
+      ['2026-03-15', '179.4', 'lbs', '17.4%', 'New weekly low'],
     ],
   },
 };

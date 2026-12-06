@@ -437,47 +437,95 @@ function buildRecentSheetHint(userText, messages) {
 }
 
 const DEFAULT_KNOWN_HEADERS = {
-  checklist: ['Task', 'Done', 'Due', 'Priority', 'Notes'],
-  budget: ['Description', 'Amount', 'Category', 'Date', 'Notes'],
-  kanban: ['Task', 'Status', 'Assignee', 'Priority', 'Due Date'],
-  tracker: ['Item', 'Status', 'Target', 'Current', 'Notes'],
-  schedule: ['Time', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-  contacts: ['Name', 'Email', 'Phone', 'Company', 'Notes'],
-  inventory: ['Item', 'Quantity', 'Location', 'Reorder Level', 'Unit Price'],
-  log: ['Timestamp', 'Level', 'Message', 'User', 'Details'],
-  habit: ['Habit', 'Goal', 'Frequency', 'Streak', 'Notes'],
-  timesheet: ['Date', 'Project', 'Task', 'Hours', 'Billable'],
-  crm: ['Lead Name', 'Company', 'Stage', 'Value', 'Contact Date'],
-  meal: ['Day', 'Breakfast', 'Lunch', 'Dinner', 'Snacks'],
-  travel: ['Date', 'Time', 'Activity', 'Location', 'Booking Ref'],
-  roster: ['Employee', 'Role', 'Shift', 'Days', 'Hours'],
-  testcases: ['ID', 'Title', 'Steps', 'Expected', 'Status'],
-  recipe: ['Ingredient', 'Quantity', 'Unit', 'Notes'],
-  poll: ['Question', 'Option A', 'Option B', 'Option C', 'Votes'],
-  changelog: ['Version', 'Date', 'Type', 'Description', 'Author'],
-  social: ['Post', 'Author', 'Timestamp', 'Likes', 'Tags'],
-  flow: ['Step', 'Action', 'Next Step', 'Condition', 'Owner'],
-  automation: ['Trigger', 'Action', 'Target', 'Status', 'Last Run'],
-  grading: ['Student', 'Assignment', 'Score', 'Max Score', 'Feedback'],
+  testcases: ['Test Case', 'Result', 'Expected', 'Actual', 'Priority', 'Notes'],
+  checklist: ['Item', 'Status', 'Category', 'Due', 'Notes'],
+  tracker: ['Goal', 'Progress', 'Target', 'Started', 'Notes'],
+  schedule: ['Day', 'Time', 'Activity', 'Location'],
+  inventory: ['Item', 'Quantity', 'Category', 'Notes'],
+  contacts: ['Name', 'Phone', 'Email', 'Role', 'Group', 'Share_Data_Sheet', 'Social_Data_Location'],
+  log: ['Timestamp', 'Activity', 'Duration', 'Type'],
+  budget: ['Description', 'Amount', 'Category', 'Date', 'Budget'],
+  kanban: ['Task', 'Description', 'Stage', 'Project', 'Assignee', 'Priority', 'Due', 'Label', 'Note', 'Reported By'],
+  habit: ['Habit', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Streak'],
+  grading: ['Student', 'Assignment 1', 'Assignment 2', 'Grade'],
+  timesheet: ['Project', 'Client', 'Hours', 'Rate', 'Billable', 'Date'],
+  poll: ['Option', 'Votes', 'Percent', 'Notes'],
+  changelog: ['Version', 'Date', 'Type', 'What Changed'],
+  crm: ['Company', 'Contact', 'Deal Stage', 'Value', 'Notes'],
+  meal: ['Day', 'Meal', 'Recipe', 'Calories', 'Protein'],
+  travel: ['Activity', 'Date', 'Location', 'Booking', 'Booking Link', 'Booking Details', 'Cost'],
+  roster: ['Employee', 'Role', 'Shift', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+  recipe: ['Recipe', 'Servings', 'Prep Time', 'Cook Time', 'Category', 'Difficulty', 'Qty', 'Unit', 'Ingredient', 'Step', 'Notes', 'Source'],
+  flow: ['Flow', 'Step', 'Type', 'Next', 'Condition', 'Notes'],
+  social: ['Post', 'Author', 'Date', 'Category', 'Mood', 'Link', 'Comment', 'Likes', 'Image'],
+  automation: ['Workflow', 'Step', 'Action', 'Target', 'Value', 'Status'],
+  guide: ['Guide', 'Slide', 'Objective', 'Instruction', 'Visual', 'Duration', 'Status', 'Parts', 'Checklist', 'Warning'],
+  knowledge: ['Title', 'Category', 'Content', 'Tags', 'Author', 'Updated', 'Status', 'Source'],
+  notification: ['Title', 'Message', 'Type', 'Status', 'Source', 'Created'],
+  iot: ['Sensor', 'Timestamp', 'Reading', 'Unit', 'Min', 'Max', 'Alert'],
+  okr: ['Objective', 'Key Result', 'Progress', 'Target', 'Owner', 'Quarter'],
   gantt: ['Task', 'Start Date', 'End Date', 'Progress', 'Dependencies', 'Assignee'],
-  okr: ['Objective', 'Key Result', 'Owner', 'Quarter', 'Progress'],
-  passwords: ['Service', 'Username', 'Password', 'URL', 'Notes'],
-  linker: ['Source Sheet', 'Source Column', 'Target Sheet', 'Target Column', 'Relation']
+  agents: ['Name', 'Model', 'Provider', 'Status', 'Tuning', 'Task', 'Project', 'Heartbeat', 'Summary', 'Workboard feedback', 'Tuning feedback', 'Keys', 'Activity'],
+  passwords: ['Site', 'Username', 'Password', 'URL', 'Category', 'Notes'],
+  linker: ['Name', 'Description', 'Link', 'Type', 'Tags', 'Icon', 'Relation', 'Target', 'Synthesis'],
+  marketing: ['Post', 'Platform', 'Status', 'Topic', 'Posted Date', 'Likes', 'Shares', 'Comments', 'Views', 'Link', 'Takeaway'],
+  arcade: ['Game', 'Player 1', 'Player 2', 'Score', 'Status', 'Date'],
+  worker: ['Job', 'Handler', 'Config', 'Status', 'Schedule', 'Last Run', 'Result'],
+  blog: ['Title', 'Doc', 'Date', 'Author', 'Category', 'Status', 'Photo'],
+  photos: ['Photo', 'Title', 'Date', 'Album'],
+  ledger: ['Date', 'Type', 'Category', 'Description', 'Amount', 'Reference'],
+  invoice: ['Invoice #', 'Client', 'Date', 'Due Date', 'Status', 'Item', 'Qty', 'Unit Price', 'Notes'],
+  rfi: ['RFI Number', 'Subject', 'Status', 'Assigned To', 'Response Due', 'Official Response', 'Note'],
+  calorie: ['Date', 'Meal', 'Item', 'Qty', 'Unit', 'Calories', 'Protein', 'Carbs', 'Fat', 'Burned', 'Target'],
+  weight: ['Date', 'Weight', 'Unit', 'Body Fat %', 'Notes'],
+  party: ['Party', 'Guest of Honor', 'Date', 'Theme', 'Venue', 'Host'],
+  floorplan: ['Type', 'Label', 'Layer', 'X', 'Y', 'Width', 'Height', 'Length', 'Notes'],
+  sales: ['Order #', 'Customer', 'Date', 'Valid Until', 'Status', 'Product', 'Qty', 'Unit Price', 'Discount %', 'Tax %', 'Notes'],
+  purchase: ['PO #', 'Vendor', 'Order Date', 'Expected Date', 'Status', 'Item', 'Qty', 'Received', 'Unit Cost', 'Notes'],
+  pos: ['SKU', 'Product', 'Category', 'Price', 'Tax %', 'Stock', 'Sold', 'Payment', 'Receipt #', 'Notes'],
+  hr: ['Employee', 'Department', 'Job Title', 'Attendance', 'Request Type', 'Days', 'Expense', 'Approval', 'Manager', 'Notes'],
 };
+
+function _getLiveTemplateHeaders(prop) {
+  if (typeof window !== 'undefined' && window.__WAYMARK_TEMPLATES && prop in window.__WAYMARK_TEMPLATES) {
+    const def = window.__WAYMARK_TEMPLATES[prop];
+    if (Array.isArray(def?.defaultHeaders) && def.defaultHeaders.length > 0) return def.defaultHeaders;
+  }
+  return DEFAULT_KNOWN_HEADERS[prop];
+}
+
+function _getAllTemplateKeys() {
+  const keys = new Set(Object.keys(DEFAULT_KNOWN_HEADERS));
+  if (typeof window !== 'undefined' && window.__WAYMARK_TEMPLATES) {
+    for (const [k, def] of Object.entries(window.__WAYMARK_TEMPLATES)) {
+      if (Array.isArray(def?.defaultHeaders) && def.defaultHeaders.length > 0) keys.add(k);
+    }
+  }
+  return [...keys];
+}
 
 /**
  * Known template headers — safe proxy that reads registered template defaults.
  * @type {Record<string, string[]>}
  */
 const KNOWN_HEADERS = new Proxy(DEFAULT_KNOWN_HEADERS, {
-  get(target, prop) {
-    if (typeof window !== 'undefined' && window.__WAYMARK_TEMPLATES && prop in window.__WAYMARK_TEMPLATES) {
-      const def = window.__WAYMARK_TEMPLATES[prop];
-      if (Array.isArray(def?.defaultHeaders)) return def.defaultHeaders;
-    }
-    return target[prop];
-  }
+  get(_target, prop) {
+    return _getLiveTemplateHeaders(prop);
+  },
+  has(_target, prop) {
+    return _getLiveTemplateHeaders(prop) !== undefined;
+  },
+  ownKeys() {
+    return _getAllTemplateKeys();
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    const val = _getLiveTemplateHeaders(prop);
+    if (val === undefined) return undefined;
+    return { enumerable: true, configurable: true, value: val };
+  },
 });
+
+const TEMPLATE_KEYS_LIST = Object.keys(DEFAULT_KNOWN_HEADERS).join(', ');
 
 const TEMPLATE_COLUMNS = Object.entries(DEFAULT_KNOWN_HEADERS)
   .map(([k, cols]) => `${k}: ${cols.join(', ')}`)
@@ -517,7 +565,7 @@ Available tools:
 
 1. create_sheet — Create a new Google Sheet. Headers are auto-filled from the template; you only provide data rows in the template's column order.
    args: {"template": string, "title": string, "data": string[][]}
-   - template: one of checklist, budget, kanban, tracker, schedule, contacts, inventory, log, habit, timesheet, crm, meal, travel, roster, testcases, recipe, poll, changelog, social, flow, automation, grading
+   - template: one of ${TEMPLATE_KEYS_LIST}
    - title: the spreadsheet title
    - data: rows (NO header row) — each row an array of strings in the template's column order
    Column order per template — ${TEMPLATE_COLUMNS}

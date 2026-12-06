@@ -27,6 +27,8 @@ const definition = {
   color: '#7c3aed',
   priority: 22,
   hasDirectoryView: true,
+  itemNoun: 'Notification',
+  defaultHeaders: ['Title', 'Message', 'Type', 'Status', 'Source', 'Created'],
 
   detect(lower) {
     const has = (re) => lower.some(h => re.test(h));

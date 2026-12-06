@@ -87,4 +87,6 @@ export function detectTemplate(headers) {
   return { key: 'checklist', template: TEMPLATES.checklist };
 }
 
+if (typeof window !== 'undefined') window.__WAYMARK_TEMPLATES = TEMPLATES;
+
 export { TEMPLATES, onEdit };

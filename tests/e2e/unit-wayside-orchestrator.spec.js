@@ -156,10 +156,10 @@ const ROOT = path.resolve(__dirname, '../..');
     }
   });
 
-  test('all 41 unique templates have dedicated domain-knowledge files and DEFAULT_HEADERS in mcp/waymark.mjs', () => {
+  test('all 47 unique templates have dedicated domain-knowledge files and DEFAULT_HEADERS in mcp/waymark.mjs', () => {
     const registry = JSON.parse(fs.readFileSync(path.join(ROOT, 'template-registry.json'), 'utf8'));
     const uniqueKeys = [...new Set(registry.templates.map(t => t.key))];
-    expect(uniqueKeys.length).toBe(41);
+    expect(uniqueKeys.length).toBe(47);
 
     const mcpSrc = fs.readFileSync(path.join(ROOT, 'mcp', 'waymark.mjs'), 'utf8');
     const headersBlock = mcpSrc.match(/const DEFAULT_HEADERS = \{([\s\S]*?)\n\};/)?.[1] || '';

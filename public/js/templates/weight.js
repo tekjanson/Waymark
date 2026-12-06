@@ -13,6 +13,8 @@ const definition = {
   icon: '⚖️',
   color: '#06b6d4',
   priority: 22,
+  itemNoun: 'Weigh-in',
+  defaultHeaders: ['Date', 'Weight', 'Unit', 'Body Fat %', 'Notes'],
 
   detect(lower) {
     const hasWeight = lower.some((h) => /\b(weight|weigh-?in|body ?fat|bmi|lbs|kgs?)\b/.test(h));
@@ -52,9 +54,9 @@ const definition = {
     const diffLabel = diff === 0 ? '±0' : diff > 0 ? `+${diff}` : `${diff}`;
 
     container.append(
-      el('div', { className: 'weight-hero', style: 'background:linear-gradient(135deg,#06b6d4,#3b82f6);color:#fff;padding:20px 24px;border-radius:14px;margin-bottom:18px;' }, [
-        el('h2', { style: 'margin:0 0 12px;font-size:1.4rem;font-weight:800;' }, ['⚖️ Weight Tracker']),
-        el('div', { style: 'display:flex;gap:28px;flex-wrap:wrap;' }, [
+      el('div', { className: 'weight-hero' }, [
+        el('h2', { className: 'weight-hero-title' }, ['⚖️ Weight Tracker']),
+        el('div', { className: 'weight-hero-stats' }, [
           _stat(latest.weight ? String(latest.weight) : '—', `Latest (${latest.unit})`),
           _stat(diffLabel, 'Change'),
           _stat(String(sorted.length), 'Entries'),
@@ -64,26 +66,25 @@ const definition = {
 
     const spark = _sparkline(sorted.map((e) => e.weight));
     if (spark) {
-      container.append(el('div', { style: 'margin:0 0 18px;border:1px solid var(--color-border);border-radius:10px;padding:10px;' }, [spark]));
+      container.append(el('div', { className: 'weight-sparkline' }, [spark]));
     }
 
     const hasFat = cols.bodyFat >= 0;
-    const tdStyle = 'padding:8px 10px;border-bottom:1px solid var(--color-border);';
     const tbody = el('tbody');
     (sorted.length ? sorted : entries).forEach((e) => {
       tbody.append(
         el('tr', {}, [
-          el('td', { style: tdStyle }, [e.date || '—']),
-          el('td', { style: tdStyle + 'font-weight:600;' }, [e.weight ? `${e.weight} ${e.unit}` : '—']),
-          ...(hasFat ? [el('td', { style: tdStyle }, [e.bodyFat || '—'])] : []),
-          el('td', { style: tdStyle }, [e.notes || '']),
+          el('td', { className: 'weight-td' }, [e.date || '—']),
+          el('td', { className: 'weight-td weight-td-strong' }, [e.weight ? `${e.weight} ${e.unit}` : '—']),
+          ...(hasFat ? [el('td', { className: 'weight-td' }, [e.bodyFat || '—'])] : []),
+          el('td', { className: 'weight-td' }, [e.notes || '']),
         ])
       );
     });
 
-    const th = (t) => el('th', { style: 'text-align:left;padding:8px 10px;border-bottom:2px solid var(--color-border);font-size:0.8rem;color:#64748b;text-transform:uppercase;letter-spacing:0.04em;' }, [t]);
+    const th = (t) => el('th', { className: 'weight-th' }, [t]);
     container.append(
-      el('table', { style: 'width:100%;border-collapse:collapse;' }, [
+      el('table', { className: 'weight-table' }, [
         el('thead', {}, [el('tr', {}, [th('Date'), th('Weight'), ...(hasFat ? [th('Body Fat')] : []), th('Notes')])]),
         tbody,
       ])
@@ -92,9 +93,9 @@ const definition = {
 };
 
 function _stat(value, label) {
-  return el('div', {}, [
-    el('div', { style: 'font-size:1.6rem;font-weight:800;line-height:1;' }, [value]),
-    el('div', { style: 'font-size:0.75rem;opacity:0.9;margin-top:2px;' }, [label]),
+  return el('div', { className: 'weight-stat' }, [
+    el('div', { className: 'weight-stat-value' }, [value]),
+    el('div', { className: 'weight-stat-label' }, [label]),
   ]);
 }
 
