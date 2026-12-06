@@ -141,13 +141,14 @@ const _htmlCacheByRef = new Map();
 function buildIndexHtml(req) {
   // Determine the ref for THIS specific user's request.
   const currentRef = config.WAYMARK_LOCAL ? config.GITHUB_REF : getRefForRequest(req);
+  const sha = !config.WAYMARK_LOCAL ? githubSource.getContentShaForRef(currentRef) : null;
+  const assetVer = (sha ? sha.slice(0, 12) : '') || gitHash || '';
 
   // Serve from per-ref in-memory cache when the content SHA hasn't changed.
   if (!config.WAYMARK_LOCAL) {
-    const sha = githubSource.getContentShaForRef(currentRef);
     const cached = _htmlCacheByRef.get(currentRef);
     if (sha && cached && sha === cached.sha) {
-      return { html: cached.html, currentRef };
+      return { html: cached.html, currentRef, assetVer: cached.assetVer };
     }
   }
   // Read index.html from the git checkout for this user's ref, fall back to local file
@@ -207,28 +208,49 @@ function buildIndexHtml(req) {
   // first to prevent stale boot-time sync code in old branches.
   if (!config.WAYMARK_LOCAL) {
     html = html.replace('</body>', `${buildSettingsRefInjector(currentRef)}\n</body>`);
+    if (assetVer) {
+      html = html
+        .replace('href="css/style.css"', `href="css/style.css?v=${assetVer}"`)
+        .replace('src="js/app.js"', `src="js/app.js?v=${assetVer}"`);
+    }
   }
 
   // Store in per-ref cache so this user's HTML doesn't pollute other users' entries.
-  if (!config.WAYMARK_LOCAL) {
-    const sha = githubSource.getContentShaForRef(currentRef);
-    if (sha) _htmlCacheByRef.set(currentRef, { sha, html });
+  if (!config.WAYMARK_LOCAL && sha) {
+    _htmlCacheByRef.set(currentRef, { sha, html, assetVer });
   }
-  return { html, currentRef };
+  return { html, currentRef, assetVer };
 }
 
-function sendIndexHtml(res, html) {
+function sendIndexHtml(res, html, req, assetVer) {
   // Vary: Cookie ensures any caching layer (proxy, CDN) keys responses
   // on the user's cookies — preventing User A's ref from being served to User B.
   res.setHeader('Vary', 'Cookie');
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   if (gitHash) res.setHeader('X-Waymark-Hash', gitHash);
+  if (
+    !config.WAYMARK_LOCAL
+    && req
+    && req.method === 'GET'
+    && assetVer
+    && req.cookies?.wm_asset_ver !== assetVer
+  ) {
+    // Purge stale browser HTTP disk cache (e.g. old 4h Cloudflare max-age
+    // ES module entries on mobile browsers) once per deployed content SHA,
+    // without touching cookies, localStorage, or OAuth sessions.
+    res.setHeader('Clear-Site-Data', '"cache"');
+    res.cookie('wm_asset_ver', assetVer, {
+      path: basePath || '/',
+      sameSite: 'lax',
+      maxAge: 365 * 24 * 60 * 60 * 1000,
+    });
+  }
   res.type('html').send(html);
 }
 
 function serveIndex(req, res) {
-  const { html } = buildIndexHtml(req);
-  sendIndexHtml(res, html);
+  const { html, assetVer } = buildIndexHtml(req);
+  sendIndexHtml(res, html, req, assetVer);
 }
 
 /* ---------- Server-injected settings version sync ---------- */
@@ -994,7 +1016,7 @@ router.post('/api/public-blog/notify', async (req, res) => {
 
 router.get('/public/:sheetId/post/:docId', async (req, res) => {
   const { sheetId, docId } = req.params;
-  const { html } = buildIndexHtml(req);
+  const { html, assetVer } = buildIndexHtml(req);
   try {
     const origin = getPublicOrigin(req);
     const blogData = await fetchPublicBlogPosts(sheetId, { origin });
@@ -1005,21 +1027,21 @@ router.get('/public/:sheetId/post/:docId', async (req, res) => {
       ? await fetchPublicDocContent(docId, { isLocal: config.WAYMARK_LOCAL })
       : null;
     const enriched = applyPublicBlogSeo(html, { req, sheetId, docId, blogData, docContent });
-    return sendIndexHtml(res, enriched);
+    return sendIndexHtml(res, enriched, req, assetVer);
   } catch {
-    return sendIndexHtml(res, html);
+    return sendIndexHtml(res, html, req, assetVer);
   }
 });
 
 router.get('/public/:sheetId', async (req, res) => {
   const { sheetId } = req.params;
-  const { html } = buildIndexHtml(req);
+  const { html, assetVer } = buildIndexHtml(req);
   try {
     const blogData = await fetchPublicBlogPosts(sheetId, { origin: getPublicOrigin(req) });
     const enriched = applyPublicBlogSeo(html, { req, sheetId, blogData });
-    return sendIndexHtml(res, enriched);
+    return sendIndexHtml(res, enriched, req, assetVer);
   } catch {
-    return sendIndexHtml(res, html);
+    return sendIndexHtml(res, html, req, assetVer);
   }
 });
 
