@@ -95,12 +95,17 @@ function createContext() {
     running: false,
     game: null,
     gameKey: '',
-    localPlayerId: 0,      // 0 = player 1, 1 = player 2
+    mode: 'solo',           // 'solo' | 'ai' | 'local2p' | 'online'
+    aiDifficulty: 'medium', // 'easy' | 'medium' | 'hard'
+    localPlayerId: 0,       // 0 = player 1, 1 = player 2
     remotePeerId: '',
     net: null,              // ArcadeNet instance
     renderer: null,         // renderer module ref
     input: null,            // input module ref
     rollback: null,         // rollback state (if applicable)
+    fx: null,               // visual particle/shake manager
+    onGameEnd: null,        // optional completion callback
+    _endNotified: false,
     frame: 0,
     simTime: 0,
     state: null,            // current game state (game-specific)
@@ -108,6 +113,7 @@ function createContext() {
     rtt: 100,               // current RTT estimate (ms)
     ended: false,
     paused: false,
+    userPaused: false,
     _rafId: 0,
     _lastTimestamp: 0,
     _accumulator: 0,
@@ -137,6 +143,14 @@ function startLoop(ctx) {
     let frameTime = timestamp - ctx._lastTimestamp;
     ctx._lastTimestamp = timestamp;
     if (frameTime > MAX_FRAME_TIME) frameTime = MAX_FRAME_TIME;
+
+    if (ctx.userPaused) {
+      ctx._accumulator = 0;
+      if (_activeScene && _activeScene.render) {
+        _activeScene.render(ctx, ctx.prevState, ctx.state, 1);
+      }
+      return;
+    }
 
     ctx._accumulator += frameTime;
 
@@ -168,6 +182,26 @@ function startLoop(ctx) {
   }
 
   ctx._rafId = requestAnimationFrame(tick);
+}
+
+/**
+ * Reset and restart the active game in place.
+ * @param {Object} ctx — engine context
+ */
+function restartGame(ctx) {
+  if (!ctx || !ctx.game) return;
+  ctx.frame = 0;
+  ctx.simTime = 0;
+  ctx.ended = false;
+  ctx.paused = false;
+  ctx.userPaused = false;
+  ctx._endNotified = false;
+  ctx._vs = null;
+  ctx._accumulator = 0;
+  if (ctx.fx && ctx.fx.clear) ctx.fx.clear();
+  if (ctx.game.cleanup) ctx.game.cleanup(ctx);
+  ctx.game.init(ctx);
+  ctx.prevState = ctx.game.serialize(ctx);
 }
 
 /**
@@ -252,6 +286,7 @@ export {
   getGames,
   registerGame,
   registerScene,
+  restartGame,
   startLoop,
   stopLoop,
   switchScene,

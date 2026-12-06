@@ -1,5 +1,5 @@
 /* ============================================================
-   templates/arcade/helpers.js — Constants, game registry lookup
+   templates/arcade/helpers.js — Constants, categories & game registry lookup
    ============================================================ */
 
 import { getGames } from '../../arcade/engine.js';
@@ -15,11 +15,20 @@ export const ARCADE_COLS = {
   date: 'date',
 };
 
+export const ARCADE_CATEGORIES = [
+  { key: 'all', label: 'All Games', icon: '🎮' },
+  { key: 'action', label: 'Action', icon: '🚀' },
+  { key: 'arcade', label: 'Arcade', icon: '🕹️' },
+  { key: 'sports', label: 'Sports', icon: '🏆' },
+  { key: 'puzzle', label: 'Puzzle', icon: '🧩' },
+  { key: 'board', label: 'Board', icon: '♟️' },
+];
+
 /* ---------- Game list for lobby UI ---------- */
 
 /**
  * Get all registered games as an array sorted by name.
- * @returns {{ key: string, name: string, description: string, icon: string, maxPlayers: number, netModel: string }[]}
+ * @returns {{ key: string, name: string, description: string, icon: string, category: string, modes: string[], controls: string, touchMode: string, accent: string, maxPlayers: number, netModel: string }[]}
  */
 export function getGameList() {
   const games = getGames();
@@ -29,6 +38,11 @@ export function getGameList() {
       name: g.name,
       description: g.description,
       icon: g.icon,
+      category: g.category || 'arcade',
+      modes: Array.isArray(g.modes) ? g.modes : ['solo'],
+      controls: g.controls || '',
+      touchMode: g.touchMode || 'platformer',
+      accent: g.accent || '#7c3aed',
       maxPlayers: g.maxPlayers,
       netModel: g.netModel,
     }))
@@ -45,6 +59,7 @@ export function netModelLabel(model) {
     case 'lockstep': return 'Turn-Based';
     case 'rollback': return 'Real-Time';
     case 'host-authority': return 'Host-Based';
+    case 'solo': return 'Solo Arcade';
     default: return model;
   }
 }

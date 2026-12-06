@@ -70,14 +70,14 @@ function isKeyDown(code) {
  * @property {string} action4
  */
 
-/** Default key bindings for player 1 (arrow keys + ZX). */
+/** Default key bindings for player 1 (arrow keys + Space/Z/X). */
 const P1_KEYS = {
   left: 'ArrowLeft',
   right: 'ArrowRight',
   up: 'ArrowUp',
   down: 'ArrowDown',
-  action1: 'KeyZ',
-  action2: 'KeyX',
+  action1: ['KeyZ', 'Space'],
+  action2: ['KeyX', 'ShiftRight'],
   action3: 'KeyC',
   action4: 'KeyV',
 };
@@ -92,6 +92,18 @@ const P2_KEYS = {
   action2: 'KeyE',
   action3: 'KeyR',
   action4: 'KeyF',
+};
+
+/** Combined solo key bindings (Arrows OR WASD + Space/Z/X/C/Shift). */
+const P1_SOLO_KEYS = {
+  left: ['ArrowLeft', 'KeyA'],
+  right: ['ArrowRight', 'KeyD'],
+  up: ['ArrowUp', 'KeyW'],
+  down: ['ArrowDown', 'KeyS'],
+  action1: ['KeyZ', 'Space', 'Enter'],
+  action2: ['KeyX', 'ShiftLeft', 'ShiftRight'],
+  action3: ['KeyC', 'KeyE'],
+  action4: ['KeyV', 'KeyQ'],
 };
 
 /* ---------- Input Bit Packing ---------- */
@@ -118,6 +130,17 @@ const INPUT = {
   ACTION4: 0x80,
 };
 
+function hasBinding(binding) {
+  if (!binding) return false;
+  if (Array.isArray(binding)) {
+    for (let i = 0; i < binding.length; i++) {
+      if (_keys.has(binding[i])) return true;
+    }
+    return false;
+  }
+  return _keys.has(binding);
+}
+
 /**
  * Sample current keyboard state as a packed input byte.
  * @param {KeyMap} [keyMap] — key mapping (defaults to P1_KEYS)
@@ -125,32 +148,34 @@ const INPUT = {
  */
 function sampleInput(keyMap = P1_KEYS) {
   let bits = 0;
-  if (_keys.has(keyMap.left))    bits |= INPUT.LEFT;
-  if (_keys.has(keyMap.right))   bits |= INPUT.RIGHT;
-  if (_keys.has(keyMap.up))      bits |= INPUT.UP;
-  if (_keys.has(keyMap.down))    bits |= INPUT.DOWN;
-  if (_keys.has(keyMap.action1)) bits |= INPUT.ACTION1;
-  if (_keys.has(keyMap.action2)) bits |= INPUT.ACTION2;
-  if (_keys.has(keyMap.action3)) bits |= INPUT.ACTION3;
-  if (_keys.has(keyMap.action4)) bits |= INPUT.ACTION4;
+  if (hasBinding(keyMap.left))    bits |= INPUT.LEFT;
+  if (hasBinding(keyMap.right))   bits |= INPUT.RIGHT;
+  if (hasBinding(keyMap.up))      bits |= INPUT.UP;
+  if (hasBinding(keyMap.down))    bits |= INPUT.DOWN;
+  if (hasBinding(keyMap.action1)) bits |= INPUT.ACTION1;
+  if (hasBinding(keyMap.action2)) bits |= INPUT.ACTION2;
+  if (hasBinding(keyMap.action3)) bits |= INPUT.ACTION3;
+  if (hasBinding(keyMap.action4)) bits |= INPUT.ACTION4;
   return bits;
 }
 
 /* ---------- Gamepad ---------- */
 
 /**
- * Sample the first connected gamepad as packed input bits.
+ * Sample a connected gamepad as packed input bits.
+ * Supports analog sticks, standard D-pad buttons (12-15), and face buttons (0-3).
+ * @param {number} [index=0]
  * @returns {number}
  */
-function sampleGamepad() {
+function sampleGamepad(index = 0) {
   const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const gp = gamepads[0];
+  const gp = gamepads[index];
   if (!gp) return 0;
   let bits = 0;
-  if (gp.axes[0] < -0.5) bits |= INPUT.LEFT;
-  if (gp.axes[0] > 0.5)  bits |= INPUT.RIGHT;
-  if (gp.axes[1] < -0.5) bits |= INPUT.UP;
-  if (gp.axes[1] > 0.5)  bits |= INPUT.DOWN;
+  if (gp.axes[0] < -0.45 || (gp.buttons[14] && gp.buttons[14].pressed)) bits |= INPUT.LEFT;
+  if (gp.axes[0] > 0.45  || (gp.buttons[15] && gp.buttons[15].pressed)) bits |= INPUT.RIGHT;
+  if (gp.axes[1] < -0.45 || (gp.buttons[12] && gp.buttons[12].pressed)) bits |= INPUT.UP;
+  if (gp.axes[1] > 0.45  || (gp.buttons[13] && gp.buttons[13].pressed)) bits |= INPUT.DOWN;
   if (gp.buttons[0] && gp.buttons[0].pressed) bits |= INPUT.ACTION1;
   if (gp.buttons[1] && gp.buttons[1].pressed) bits |= INPUT.ACTION2;
   if (gp.buttons[2] && gp.buttons[2].pressed) bits |= INPUT.ACTION3;
@@ -263,7 +288,15 @@ function consumeClick() {
  * @returns {number}
  */
 function sampleAll(keyMap = P1_KEYS) {
-  return sampleInput(keyMap) | sampleGamepad() | _touchBits;
+  return sampleInput(keyMap) | sampleGamepad(0) | _touchBits;
+}
+
+/**
+ * Sample combined solo input (Arrows + WASD + Space/Z/X/C/Shift + gamepad 0 + touch).
+ * @returns {number}
+ */
+function sampleSolo() {
+  return sampleInput(P1_SOLO_KEYS) | sampleGamepad(0) | _touchBits;
 }
 
 /* ============================================================
@@ -290,11 +323,19 @@ function isTouchDevice() {
  * Should be called when opening a game that uses directional input.
  * @param {HTMLElement} parent — the modal element to attach to
  * @param {Object} [opts]
- * @param {boolean} [opts.showKick] — show the kick (Z) button
+ * @param {'platformer'|'4way'|'paddle'} [opts.mode='platformer']
+ * @param {boolean} [opts.showKick] — backwards-compat alias for showAction1
+ * @param {boolean} [opts.showAction1] — show primary action button
+ * @param {boolean} [opts.showAction2] — show secondary action button
+ * @param {string} [opts.action1Label='Z']
+ * @param {string} [opts.action2Label='X']
  */
 function createTouchControls(parent, opts = {}) {
   if (_touchActive) destroyTouchControls();
   if (!isTouchDevice()) return;
+
+  const mode = opts.mode || 'platformer';
+  if (mode === 'none') return;
 
   _touchBits = 0;
   _touchActive = true;
@@ -304,22 +345,38 @@ function createTouchControls(parent, opts = {}) {
 
   // --- D-Pad (left side) ---
   const dpad = document.createElement('div');
-  dpad.className = 'arcade-touch-dpad';
+  dpad.className = mode === '4way' ? 'arcade-touch-dpad arcade-touch-dpad-4way' : 'arcade-touch-dpad';
 
   const btnLeft = _touchBtn('arcade-touch-btn arcade-touch-left', '◀', INPUT.LEFT);
   const btnRight = _touchBtn('arcade-touch-btn arcade-touch-right', '▶', INPUT.RIGHT);
-  dpad.append(btnLeft, btnRight);
+
+  if (mode === '4way') {
+    const btnUp = _touchBtn('arcade-touch-btn arcade-touch-up', '▲', INPUT.UP);
+    const btnDown = _touchBtn('arcade-touch-btn arcade-touch-down', '▼', INPUT.DOWN);
+    dpad.append(btnUp, btnLeft, btnDown, btnRight);
+  } else {
+    dpad.append(btnLeft, btnRight);
+  }
 
   // --- Action buttons (right side) ---
   const actions = document.createElement('div');
   actions.className = 'arcade-touch-actions';
 
-  const btnJump = _touchBtn('arcade-touch-btn arcade-touch-jump', '▲', INPUT.UP);
-  actions.append(btnJump);
+  if (mode === 'platformer') {
+    const btnJump = _touchBtn('arcade-touch-btn arcade-touch-jump', '▲', INPUT.UP);
+    actions.append(btnJump);
+  }
 
-  if (opts.showKick) {
-    const btnKick = _touchBtn('arcade-touch-btn arcade-touch-kick', 'Z', INPUT.ACTION1);
-    actions.append(btnKick);
+  if (opts.showAction1 || opts.showKick) {
+    const label1 = opts.action1Label || (mode === 'platformer' ? 'Z' : '⚡');
+    const btnAct1 = _touchBtn('arcade-touch-btn arcade-touch-kick', label1, INPUT.ACTION1);
+    actions.append(btnAct1);
+  }
+
+  if (opts.showAction2) {
+    const label2 = opts.action2Label || 'X';
+    const btnAct2 = _touchBtn('arcade-touch-btn arcade-touch-act2', label2, INPUT.ACTION2);
+    actions.append(btnAct2);
   }
 
   overlay.append(dpad, actions);
@@ -355,6 +412,7 @@ function _eatEvent(e) { e.preventDefault(); e.stopPropagation(); }
  */
 function _touchBtn(className, label, bit) {
   const btn = document.createElement('button');
+  btn.type = 'button';
   btn.className = className;
   btn.textContent = label;
   btn.setAttribute('data-bit', bit);
@@ -399,6 +457,7 @@ function _touchBtn(className, label, bit) {
 export {
   INPUT,
   P1_KEYS,
+  P1_SOLO_KEYS,
   P2_KEYS,
   consumeClick,
   createTouchControls,
@@ -409,6 +468,7 @@ export {
   sampleAll,
   sampleGamepad,
   sampleInput,
+  sampleSolo,
   startInput,
   startMouseInput,
   stopInput,
