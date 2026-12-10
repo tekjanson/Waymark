@@ -683,7 +683,7 @@ async function fetchPublicBlogPosts(sheetId, { origin = '', forceRefresh = false
   }
 
   const https = require('https');
-  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv`;
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&headers=1`;
   const csvText = await new Promise((resolve) => {
     const req = https.get(csvUrl, { timeout: 5000 }, (resp) => {
       if (resp.statusCode !== 200 || !/text\/csv/i.test(resp.headers['content-type'] || '')) {

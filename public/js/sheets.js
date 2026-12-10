@@ -380,7 +380,7 @@ async function getPublicSpreadsheet(apiKey, spreadsheetId) {
  * @returns {Promise<Object>}  { id, title, sheetTitle, values }
  */
 async function getPublicSpreadsheetCsv(spreadsheetId) {
-  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv`;
+  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&headers=1`;
   const res = await fetchWithRetry(url, {});
   if (!res.ok) throw sheetsError('Public sheet read', res);
 
