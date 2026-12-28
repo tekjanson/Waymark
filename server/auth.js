@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const express = require('express');
 const config = require('./config');
 
 /* ---------- PKCE helpers ---------- */
@@ -60,17 +61,17 @@ function _androidKey() {
   return crypto.createHash('sha256').update(config.COOKIE_SECRET).digest();
 }
 
-function buildAndroidState(verifier) {
+function buildAndroidState(verifier, app) {
   const key = _androidKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plain = JSON.stringify({ v: verifier, exp: Date.now() + 10 * 60 * 1000 });
+  const plain = JSON.stringify({ v: verifier, app: app || 'waymark', exp: Date.now() + 10 * 60 * 1000 });
   const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, ct]).toString('base64url');
 }
 
-function parseAndroidState(state) {
+function parseAndroidStateMeta(state) {
   if (!state) return null;
   try {
     const buf = Buffer.from(state, 'base64url');
@@ -83,9 +84,75 @@ function parseAndroidState(state) {
     const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
     const obj = JSON.parse(plain);
     if (!obj.v || obj.exp < Date.now()) return null;
-    return obj.v; // PKCE verifier
+    return { verifier: obj.v, app: obj.app || 'waymark' };
   } catch {
     return null;
+  }
+}
+
+function parseAndroidState(state) {
+  const meta = parseAndroidStateMeta(state);
+  return meta ? meta.verifier : null;
+}
+
+/* ---------- Stateless mobile refresh-token sealing ----------
+ * Used by native companion apps (e.g. Blink the End on Android) whose
+ * WebView cannot share httpOnly cookies with the system browser. The
+ * Google refresh_token is encrypted with AES-256-GCM using COOKIE_SECRET
+ * so no server-side session store is needed across cluster nodes. */
+function sealMobileRefresh(refreshToken) {
+  if (!refreshToken || typeof refreshToken !== 'string') return '';
+  const key = _androidKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plain = JSON.stringify({ rt: refreshToken, iat: Date.now() });
+  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, ct]).toString('base64url');
+}
+
+function unsealMobileRefresh(blob) {
+  if (!blob || typeof blob !== 'string') return null;
+  try {
+    const buf = Buffer.from(blob, 'base64url');
+    if (buf.length < 29) return null;
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const ct = buf.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', _androidKey(), iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const obj = JSON.parse(plain);
+    return obj && typeof obj.rt === 'string' && obj.rt ? obj.rt : null;
+  } catch {
+    return null;
+  }
+}
+
+const MOBILE_REFRESH_ORIGINS = new Set([
+  'https://blinktheend.local',
+  'https://swiftirons.com',
+  'capacitor://localhost',
+  'blink://',
+]);
+
+function applyMobileCors(req, res) {
+  const origin = req.headers.origin;
+  if (!origin || typeof origin !== 'string') return;
+  let allowed = MOBILE_REFRESH_ORIGINS.has(origin);
+  if (!allowed) {
+    try {
+      const u = new URL(origin);
+      allowed = (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK_HOSTS.has(u.hostname);
+    } catch {
+      allowed = false;
+    }
+  }
+  if (allowed) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Vary', 'Origin');
   }
 }
 
@@ -211,8 +278,13 @@ function setupAuth(app) {
   app.get('/auth/login', (req, res) => {
     const returnTo = sanitizeReturnTo(req.query.returnTo);
     const bridgePrefix = bp + '/auth/bridge';
+    const isBlinkMobile = req.query.app === 'blink';
 
     if (config.WAYMARK_LOCAL) {
+      if (isBlinkMobile) {
+        const blob = sealMobileRefresh('mock-refresh-token');
+        return res.redirect(`blinktheend://auth_success?blob=${encodeURIComponent(blob)}`);
+      }
       res.cookie('waymark_refresh', 'mock-refresh-token', REFRESH_COOKIE_OPTS);
       if (returnTo) {
         return res.redirect(
@@ -231,11 +303,14 @@ function setupAuth(app) {
     const ua = req.headers['user-agent'] || '';
     const isAndroid = !!req.query.android || ua.includes('WaymarkAndroid');
 
-    if (isAndroid) {
+    if (isBlinkMobile) {
+      const state = buildAndroidState(verifier, 'blink');
+      res.redirect(buildAuthUrl(challenge, state));
+    } else if (isAndroid) {
       // Encrypt the PKCE verifier into the state parameter so /auth/callback
       // can recover it without any server-side storage or cookies.
       // The system browser will forward this opaque state to Google and back.
-      const state = buildAndroidState(verifier);
+      const state = buildAndroidState(verifier, 'waymark');
       res.redirect(buildAuthUrl(challenge, state));
     } else {
       // Web flow: store PKCE in short-lived httpOnly cookies (same browser).
@@ -277,10 +352,12 @@ function setupAuth(app) {
     // Web flow: verifier lives in short-lived httpOnly cookies.
     let codeVerifier = null;
     let isAndroidFlow = false;
+    let androidApp = 'waymark';
 
-    const androidVerifier = parseAndroidState(state);
-    if (androidVerifier) {
-      codeVerifier = androidVerifier;
+    const androidMeta = parseAndroidStateMeta(state);
+    if (androidMeta) {
+      codeVerifier = androidMeta.verifier;
+      androidApp = androidMeta.app || 'waymark';
       isAndroidFlow = true;
     } else {
       const savedState = req.cookies.oauth_state;
@@ -302,7 +379,9 @@ function setupAuth(app) {
 
       if (tokens.error) {
         console.error('Token exchange error:', tokens);
-        if (isAndroidFlow) return res.redirect('com.waymark.app://auth_error');
+        if (isAndroidFlow) {
+          return res.redirect(androidApp === 'blink' ? 'blinktheend://auth_error' : 'com.waymark.app://auth_error');
+        }
         if (returnTo && !returnTo.startsWith(bridgePrefix)) {
           return res.redirect(returnTo + '#waymark_auth_error');
         }
@@ -310,6 +389,10 @@ function setupAuth(app) {
       }
 
       if (isAndroidFlow) {
+        if (androidApp === 'blink') {
+          const blob = tokens.refresh_token ? sealMobileRefresh(tokens.refresh_token) : '';
+          return res.redirect(`blinktheend://auth_success?blob=${encodeURIComponent(blob)}`);
+        }
         // The callback ran in the system browser — its cookies won't be in the
         // WebView's session.  Stash the refresh token behind a one-time nonce
         // and redirect back to the app; the WebView claims it via /auth/exchange.
@@ -348,7 +431,9 @@ function setupAuth(app) {
       res.redirect(bp + '/#auth_success');
     } catch (err) {
       console.error('OAuth callback exception:', err);
-      if (isAndroidFlow) return res.redirect('com.waymark.app://auth_error');
+      if (isAndroidFlow) {
+        return res.redirect(androidApp === 'blink' ? 'blinktheend://auth_error' : 'com.waymark.app://auth_error');
+      }
       if (returnTo && !returnTo.startsWith(bridgePrefix)) {
         return res.redirect(returnTo + '#waymark_auth_error');
       }
@@ -553,6 +638,48 @@ function setupAuth(app) {
     }
   });
 
+  /* --- OPTIONS/POST /auth/mobile-refresh ---
+   * Stateless refresh endpoint for native companion apps (Blink the End). */
+  app.options('/auth/mobile-refresh', (req, res) => {
+    applyMobileCors(req, res);
+    res.sendStatus(204);
+  });
+
+  app.post('/auth/mobile-refresh', express.json({ limit: '16kb' }), async (req, res) => {
+    applyMobileCors(req, res);
+    const blob = req.body && typeof req.body.blob === 'string' ? req.body.blob : '';
+    const refreshToken = unsealMobileRefresh(blob);
+    if (!refreshToken) {
+      return res.status(401).json({ error: 'Invalid mobile session' });
+    }
+
+    if (config.WAYMARK_LOCAL) {
+      return res.json({
+        access_token: 'mock-access-token-' + Date.now(),
+        expires_in: 3600,
+        token_type: 'Bearer',
+        blob,
+      });
+    }
+
+    try {
+      const tokens = await refreshAccessToken(refreshToken);
+      if (tokens.error) {
+        return res.status(401).json({ error: tokens.error_description || tokens.error });
+      }
+      const nextBlob = tokens.refresh_token ? sealMobileRefresh(tokens.refresh_token) : blob;
+      return res.json({
+        access_token: tokens.access_token,
+        expires_in: tokens.expires_in || 3600,
+        token_type: tokens.token_type || 'Bearer',
+        blob: nextBlob,
+      });
+    } catch (err) {
+      console.error('Mobile refresh exception:', err);
+      return res.status(500).json({ error: 'Mobile token refresh failed' });
+    }
+  });
+
   /* --- POST /auth/logout --- */
   app.post('/auth/logout', async (req, res) => {
     res.clearCookie('waymark_refresh', { path: bp + '/auth' });
@@ -579,4 +706,6 @@ function setupAuth(app) {
 
 setupAuth.sanitizeReturnTo = sanitizeReturnTo;
 setupAuth.isAllowedBridgeOrigin = isAllowedBridgeOrigin;
+setupAuth.sealMobileRefresh = sealMobileRefresh;
+setupAuth.unsealMobileRefresh = unsealMobileRefresh;
 module.exports = setupAuth;

@@ -89,3 +89,44 @@ test('GET /waymark/auth/bridge redirects to login without cookie and posts token
     server.close();
   }
 });
+
+test('sealMobileRefresh/unsealMobileRefresh round-trips and rejects tampered blobs', () => {
+  const sealed = setupAuth.sealMobileRefresh('1//test-refresh-token');
+  assert.ok(sealed && typeof sealed === 'string');
+  assert.equal(setupAuth.unsealMobileRefresh(sealed), '1//test-refresh-token');
+  assert.equal(setupAuth.unsealMobileRefresh(sealed.slice(0, -2) + 'AA'), null);
+  assert.equal(setupAuth.unsealMobileRefresh('not-a-valid-blob'), null);
+});
+
+test('GET /waymark/auth/login?app=blink redirects to blinktheend:// and mobile-refresh exchanges blob with CORS', async () => {
+  const { server, base } = await startTestApp();
+  try {
+    const rLogin = await fetch(`${base}/waymark/auth/login?app=blink`, { redirect: 'manual' });
+    assert.equal(rLogin.status, 302);
+    const loc = rLogin.headers.get('location') || '';
+    assert.match(loc, /^blinktheend:\/\/auth_success\?blob=/);
+    const blob = new URL(loc).searchParams.get('blob');
+    assert.ok(blob);
+
+    const rOk = await fetch(`${base}/waymark/auth/mobile-refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://blinktheend.local' },
+      body: JSON.stringify({ blob }),
+    });
+    assert.equal(rOk.status, 200);
+    assert.equal(rOk.headers.get('access-control-allow-origin'), 'https://blinktheend.local');
+    const okBody = await rOk.json();
+    assert.match(okBody.access_token || '', /^mock-access-token-/);
+    assert.equal(okBody.blob, blob);
+
+    const rBad = await fetch(`${base}/waymark/auth/mobile-refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ blob: 'tampered' }),
+    });
+    assert.equal(rBad.status, 401);
+    assert.equal(rBad.headers.get('access-control-allow-origin'), null);
+  } finally {
+    server.close();
+  }
+});
