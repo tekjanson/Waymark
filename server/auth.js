@@ -150,15 +150,75 @@ const SHORT_COOKIE_OPTS = {
   maxAge: 10 * 60 * 1000, // 10 minutes
 };
 
+/* ---------- Cross-origin auth bridge & returnTo helpers ---------- */
+
+const RETURN_TO_RE = /^\/(?!\/)[A-Za-z0-9/_~.%+-]*(\?[A-Za-z0-9_=&%.+-]*)?$/;
+const ALLOWED_BRIDGE_ORIGINS = new Set([
+  'https://swiftirons.com',
+  'https://tekjanson.github.io',
+  'https://pocket-cloud.local:8443',
+  'http://pocket-cloud.local:8080',
+  'https://pocket-cloud.local',
+  'http://pocket-cloud.local',
+]);
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+function sanitizeReturnTo(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s || s.length > 256) return null;
+  if (s.includes('\\') || s.includes('..') || s.includes(':')) return null;
+  if (/[\x00-\x1f\x7f]/.test(s)) return null;
+  if (!RETURN_TO_RE.test(s)) return null;
+  return s;
+}
+
+function isAllowedBridgeOrigin(origin) {
+  if (typeof origin !== 'string' || !origin.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(origin.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (ALLOWED_BRIDGE_ORIGINS.has(parsed.origin)) return parsed.origin;
+  if (LOOPBACK_HOSTS.has(parsed.hostname)) return parsed.origin;
+  return null;
+}
+
+function sendBridgeHtml(res, targetOrigin, payload) {
+  const safePayload = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const safeOrigin = JSON.stringify(targetOrigin).replace(/</g, '\\u003c');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(
+    '<!doctype html><html lang="en"><head><meta charset="utf-8" />' +
+    '<title>Waymark Sign-In</title></head>' +
+    '<body><p>Signed in to Waymark. You may close this window.</p>' +
+    '<script>(function(){try{if(window.opener){window.opener.postMessage(' +
+    safePayload + ',' + safeOrigin + ');}}catch(e){}try{window.close();}catch(e){}})();</script>' +
+    '</body></html>'
+  );
+}
+
 /* ---------- Route handler ---------- */
 
-module.exports = function setupAuth(app) {
+function setupAuth(app) {
   const bp = config.BASE_PATH || '';
 
   /* --- GET /auth/login --- */
   app.get('/auth/login', (req, res) => {
+    const returnTo = sanitizeReturnTo(req.query.returnTo);
+    const bridgePrefix = bp + '/auth/bridge';
+
     if (config.WAYMARK_LOCAL) {
       res.cookie('waymark_refresh', 'mock-refresh-token', REFRESH_COOKIE_OPTS);
+      if (returnTo) {
+        return res.redirect(
+          returnTo.startsWith(bridgePrefix) ? returnTo : returnTo + '#waymark_auth_success'
+        );
+      }
       return res.redirect(bp + '/#auth_success');
     }
 
@@ -182,6 +242,11 @@ module.exports = function setupAuth(app) {
       const state = crypto.randomBytes(16).toString('hex');
       res.cookie('pkce_verifier', verifier, SHORT_COOKIE_OPTS);
       res.cookie('oauth_state', state, SHORT_COOKIE_OPTS);
+      if (returnTo) {
+        res.cookie('oauth_return_to', returnTo, SHORT_COOKIE_OPTS);
+      } else {
+        res.clearCookie('oauth_return_to', { path: bp + '/' });
+      }
       res.redirect(buildAuthUrl(challenge, state));
     }
   });
@@ -193,9 +258,15 @@ module.exports = function setupAuth(app) {
     }
 
     const { code, state, error } = req.query;
+    const bridgePrefix = bp + '/auth/bridge';
+    const returnTo = sanitizeReturnTo(req.cookies.oauth_return_to);
+    res.clearCookie('oauth_return_to', { path: bp + '/' });
 
     if (error) {
       console.error('OAuth error:', error);
+      if (returnTo && !returnTo.startsWith(bridgePrefix)) {
+        return res.redirect(returnTo + '#waymark_auth_error');
+      }
       return res.redirect(bp + '/#auth_error');
     }
 
@@ -231,7 +302,11 @@ module.exports = function setupAuth(app) {
 
       if (tokens.error) {
         console.error('Token exchange error:', tokens);
-        return res.redirect(isAndroidFlow ? 'com.waymark.app://auth_error' : bp + '/#auth_error');
+        if (isAndroidFlow) return res.redirect('com.waymark.app://auth_error');
+        if (returnTo && !returnTo.startsWith(bridgePrefix)) {
+          return res.redirect(returnTo + '#waymark_auth_error');
+        }
+        return res.redirect(bp + '/#auth_error');
       }
 
       if (isAndroidFlow) {
@@ -262,11 +337,96 @@ module.exports = function setupAuth(app) {
         }
       }
 
+      if (returnTo) {
+        const dest = returnTo.startsWith(bridgePrefix)
+          ? returnTo
+          : (returnTo.includes('#') ? returnTo : returnTo + '#waymark_auth_success');
+        return res.redirect(dest);
+      }
+
       // Redirect to app — frontend calls /auth/refresh to get the access token
       res.redirect(bp + '/#auth_success');
     } catch (err) {
       console.error('OAuth callback exception:', err);
-      res.redirect(isAndroidFlow ? 'com.waymark.app://auth_error' : bp + '/#auth_error');
+      if (isAndroidFlow) return res.redirect('com.waymark.app://auth_error');
+      if (returnTo && !returnTo.startsWith(bridgePrefix)) {
+        return res.redirect(returnTo + '#waymark_auth_error');
+      }
+      res.redirect(bp + '/#auth_error');
+    }
+  });
+
+  /* --- GET /auth/bridge ---
+   * Cross-origin popup bridge for trusted companion apps (e.g. Blink the End
+   * on pocket-cloud.local or localhost). Sends a short-lived Google access
+   * token to window.opener via postMessage scoped strictly to targetOrigin. */
+  app.get('/auth/bridge', async (req, res) => {
+    const targetOrigin = isAllowedBridgeOrigin(req.query.origin);
+    if (!targetOrigin) {
+      return res.status(403).type('text/plain').send('Origin not allowed for Waymark auth bridge.');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    const tried = req.query.tried === '1';
+    const reauth = req.query.reauth === '1';
+    const loginBack = () => {
+      const bridgeReturn = `${bp}/auth/bridge?origin=${encodeURIComponent(targetOrigin)}&tried=1`;
+      return res.redirect(`${bp}/auth/login?returnTo=${encodeURIComponent(bridgeReturn)}`);
+    };
+
+    if (config.WAYMARK_LOCAL) {
+      if (!req.cookies.waymark_refresh && !tried) {
+        return loginBack();
+      }
+      if (!req.cookies.waymark_refresh) {
+        return sendBridgeHtml(res, targetOrigin, {
+          type: 'waymark_auth_error',
+          error: 'Sign-in cancelled or cookies blocked',
+        });
+      }
+      return sendBridgeHtml(res, targetOrigin, {
+        type: 'waymark_auth_token',
+        access_token: 'mock-access-token-' + Date.now(),
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+
+    const refreshToken = req.cookies.waymark_refresh;
+    if ((!refreshToken || reauth) && !tried) {
+      return loginBack();
+    }
+    if (!refreshToken) {
+      return sendBridgeHtml(res, targetOrigin, {
+        type: 'waymark_auth_error',
+        error: 'Sign-in cancelled or cookies blocked',
+      });
+    }
+
+    try {
+      const tokens = await refreshAccessToken(refreshToken);
+      if (tokens.error) {
+        res.clearCookie('waymark_refresh', { path: bp + '/auth' });
+        if (!tried) return loginBack();
+        return sendBridgeHtml(res, targetOrigin, {
+          type: 'waymark_auth_error',
+          error: tokens.error_description || tokens.error,
+        });
+      }
+      if (tokens.refresh_token) {
+        res.cookie('waymark_refresh', tokens.refresh_token, REFRESH_COOKIE_OPTS);
+      }
+      return sendBridgeHtml(res, targetOrigin, {
+        type: 'waymark_auth_token',
+        access_token: tokens.access_token,
+        expires_in: tokens.expires_in || 3600,
+        token_type: tokens.token_type || 'Bearer',
+      });
+    } catch (err) {
+      console.error('Auth bridge exception:', err);
+      return sendBridgeHtml(res, targetOrigin, {
+        type: 'waymark_auth_error',
+        error: 'Token refresh failed',
+      });
     }
   });
 
@@ -415,4 +575,8 @@ module.exports = function setupAuth(app) {
 
     res.json({ success: true });
   });
-};
+}
+
+setupAuth.sanitizeReturnTo = sanitizeReturnTo;
+setupAuth.isAllowedBridgeOrigin = isAllowedBridgeOrigin;
+module.exports = setupAuth;
