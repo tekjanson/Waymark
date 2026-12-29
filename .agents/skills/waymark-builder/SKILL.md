@@ -111,25 +111,25 @@ Run `git branch --show-current` immediately after. If it shows `main` or `$BASE_
 
 ### Claiming a task
 ```bash
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js claim {ROW} --agent waymark-builder
 ```
 
 ### Adding a progress note
 ```bash
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js note {ROW} "note text here" --agent waymark-builder
 ```
 
 ### Marking QA (completion)
 ```bash
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js stage {ROW} "QA" --agent waymark-builder
 
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js note {ROW} "Branch: feature/... | Files: ... | +N LOC | N tests | Test report: {drive-url}" --agent waymark-builder
 
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js note {ROW} "QA: 1) ... 2) ... E2E covers: ... Manual: ... Test report: {drive-url}" --agent waymark-builder
 ```
 

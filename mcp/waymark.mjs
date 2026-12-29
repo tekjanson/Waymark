@@ -368,6 +368,16 @@ function detectTemplate(headers) {
         score++;
       }
     }
+    // Reward exact column-header alignment with template columnRoles / DEFAULT_HEADERS
+    const expected = new Set([
+      ...(tmpl.columnRoles || []).map(r => String(r || "").toLowerCase().trim()),
+      ...(DEFAULT_HEADERS[tmpl.key] || []).map(h => String(h || "").toLowerCase().trim()),
+    ].filter(Boolean));
+    let exactMatches = 0;
+    for (const h of lower) {
+      if (h && expected.has(h)) exactMatches++;
+    }
+    score += exactMatches * 0.5;
     // Bonus for priority (more specific templates win ties)
     const priorityBonus = (tmpl.priority || 10) / 1000;
     const total = score + priorityBonus;

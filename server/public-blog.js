@@ -286,13 +286,106 @@ async function fetchPublicDocContent(docId, { isLocal = false } = {}) {
   return parsed;
 }
 
+const RELATED_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'how', 'from', 'that', 'this', 'your', 'into', 'our',
+  'why', 'what', 'when', 'where', 'are', 'was', 'were', 'been', 'have', 'has', 'had',
+  'not', 'but', 'you', 'all', 'can', 'about', 'using', 'via', 'new',
+]);
+
+function tokenizeTitle(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !RELATED_STOP_WORDS.has(w));
+}
+
+/**
+ * Score and return up to `limit` related published blog posts by category, title tokens, and recency.
+ * @param {Object} currentPost
+ * @param {Array<Object>} publishedPosts
+ * @param {number} [limit]
+ * @returns {Array<Object>}
+ */
+function selectRelatedPosts(currentPost, publishedPosts = [], limit = 3) {
+  if (!currentPost || !Array.isArray(publishedPosts)) return [];
+  const currentId = String(currentPost.docId || '').trim();
+  const curCat = String(currentPost.category || '').trim().toLowerCase();
+  const curTokens = new Set(tokenizeTitle(currentPost.title));
+
+  return publishedPosts
+    .filter((p) => p && p.published !== false && p.docId && p.docId !== currentId)
+    .map((p) => {
+      let score = 0;
+      const pCat = String(p.category || '').trim().toLowerCase();
+      if (curCat && pCat && curCat === pCat) score += 4;
+      for (const tok of tokenizeTitle(p.title)) {
+        if (curTokens.has(tok)) score += 1;
+      }
+      const dateSort = String(p.isoDate || p.date || '');
+      return { post: p, score, dateSort };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.dateSort.localeCompare(a.dateSort);
+    })
+    .slice(0, limit)
+    .map((entry) => entry.post);
+}
+
+/**
+ * Render a branded 1280x720 fallback OG image SVG card when a post or index lacks a cover photo.
+ * @param {{ title?: string, category?: string, author?: string, blogTitle?: string }} [opts]
+ * @returns {string}
+ */
+function renderFallbackOgSvg({ title = 'Waymark Blog', category = '', author = '', blogTitle = 'Waymark Blog' } = {}) {
+  const words = String(title || blogTitle).trim().split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const candidate = line ? `${line} ${w}` : w;
+    if (candidate.length > 28 && line) {
+      lines.push(line);
+      line = w;
+      if (lines.length === 3) break;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line && lines.length < 3) lines.push(line);
+  if (lines.length === 0) lines.push(blogTitle);
+
+  const badge = category ? `<rect x="84" y="92" width="${Math.min(340, Math.max(120, category.length * 14 + 48))}" height="42" rx="21" fill="#0f766e" /><text x="108" y="120" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#ecfeff">${escapeSsrAttr(category)}</text>` : '';
+  const titleSvg = lines
+    .map((ln, idx) => `<text x="84" y="${230 + idx * 78}" font-family="system-ui, -apple-system, sans-serif" font-size="58" font-weight="800" fill="#f8fafc">${escapeSsrAttr(ln)}</text>`)
+    .join('\n  ');
+  const footerText = [blogTitle, author ? `By ${author}` : ''].filter(Boolean).join(' · ');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-label="${escapeSsrAttr(title)}">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050811" />
+      <stop offset="55%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#134e4a" />
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)" />
+  <rect x="44" y="44" width="1192" height="632" rx="28" fill="none" stroke="#1e293b" stroke-width="2" />
+  ${badge}
+  ${titleSvg}
+  <text x="84" y="612" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="600" fill="#94a3b8">${escapeSsrAttr(footerText)}</text>
+</svg>
+`;
+}
+
 /**
  * Render semantic, crawler-friendly SSR HTML for a public blog article.
  * Client boots interactive reader in `#app-screen` and removes `#ssr-blog-content`.
- * @param {{ post: Object, docContent?: { html: string, excerpt: string, wordCount: number }|null, indexUrl: string, blogTitle?: string, formatDate?: Function }} opts
+ * @param {{ post: Object, docContent?: { html: string, excerpt: string, wordCount: number }|null, indexUrl: string, blogTitle?: string, relatedPosts?: Array<Object> }} opts
  * @returns {string}
  */
-function renderSsrArticleHtml({ post, docContent = null, indexUrl, blogTitle = 'Waymark Blog' }) {
+function renderSsrArticleHtml({ post, docContent = null, indexUrl, blogTitle = 'Waymark Blog', relatedPosts = [] }) {
   if (!post) return '';
   const metaSpans = [];
   if (post.category) metaSpans.push(`<span>${escapeSsrAttr(post.category)}</span>`);
@@ -309,6 +402,22 @@ function renderSsrArticleHtml({ post, docContent = null, indexUrl, blogTitle = '
   const fallbackBody = `<p>${escapeSsrAttr(post.summary || [post.category, post.author ? `By ${post.author}` : ''].filter(Boolean).join(' · ') || post.title)}</p>`;
   const bodyHtml = (docContent && docContent.html) ? docContent.html : fallbackBody;
 
+  const cleanIndex = String(indexUrl || '').replace(/\/+$/, '');
+  const relatedHtml = Array.isArray(relatedPosts) && relatedPosts.length > 0
+    ? [
+        '    <nav class="ssr-related-posts" aria-label="Related posts">',
+        '      <h2>Related Posts</h2>',
+        '      <ul>',
+        ...relatedPosts.map((rp) => {
+          const href = `${cleanIndex}/post/${encodeURIComponent(rp.docId)}`;
+          const suffix = rp.category ? ` (${escapeSsrAttr(rp.category)})` : '';
+          return `        <li><a href="${escapeSsrAttr(href)}">${escapeSsrAttr(rp.title)}</a>${suffix}</li>`;
+        }),
+        '      </ul>',
+        '    </nav>',
+      ].join('\n')
+    : '';
+
   return [
     '<main id="ssr-blog-content" class="ssr-blog-content">',
     '  <article>',
@@ -318,6 +427,7 @@ function renderSsrArticleHtml({ post, docContent = null, indexUrl, blogTitle = '
     heroHtml ? `      ${heroHtml}` : '',
     '    </header>',
     `    <div class="ssr-blog-body">${bodyHtml}</div>`,
+    relatedHtml,
     `    <footer class="ssr-blog-footer"><a href="${escapeSsrAttr(indexUrl)}">&larr; All posts on ${escapeSsrAttr(blogTitle)}</a></footer>`,
     '  </article>',
     '</main>',
@@ -427,8 +537,11 @@ async function notifyBlogSyndication({
 }
 
 module.exports = {
+  SAFE_INDEXNOW_KEY_RE,
   fetchPublicDocContent,
   sanitizePublicDocHtml,
+  selectRelatedPosts,
+  renderFallbackOgSvg,
   renderSsrArticleHtml,
   notifyBlogSyndication,
 };

@@ -652,7 +652,7 @@ test('share button has pointer cursor', async ({ page }) => {
   await expect(page.locator('.blog-reader-share-btn')).toHaveCSS('cursor', 'pointer');
 });
 
-test('share button copies a public permalink to clipboard', async ({ page, context }) => {
+test('share button copies canonical permalink to clipboard', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await setupApp(page);
   await navigateToSheet(page, 'sheet-062');
@@ -665,7 +665,8 @@ test('share button copies a public permalink to clipboard', async ({ page, conte
   await page.waitForSelector('.toast', { timeout: 3000 });
 
   const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboardText).toContain('#/public/sheet-062/post/');
+  expect(clipboardText).toContain('/public/sheet-062/post/');
+  expect(clipboardText).not.toContain('#/public/');
   expect(clipboardText).toContain(FIRST_POST_DOC_ID);
 });
 
@@ -707,12 +708,13 @@ test('share button generates public URL even when viewed in authenticated mode',
   const authHash = await page.evaluate(() => window.location.hash);
   expect(authHash).toContain('#/sheet/');
 
-  // But share button should always generate a #/public/ URL
+  // Share button should always generate a clean canonical /public/ URL (no # fragment)
   await page.click('.blog-reader-share-btn');
   await page.waitForSelector('.toast', { timeout: 3000 });
 
   const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboardText).toContain('#/public/sheet-062/post/');
+  expect(clipboardText).toContain('/public/sheet-062/post/');
+  expect(clipboardText).not.toContain('#/public/');
 });
 
 /* ---- extractWaymarkLinks ---- */
@@ -1209,4 +1211,86 @@ test('sanitizePublicDocHtml strips bulky base64 image URIs cleanly and preserves
   expect(result.html).toContain('<p>Second real paragraph.</p>');
   expect(result.html).not.toContain('data:image/png;base64');
   expect(result.wordCount).toBe(6);
+});
+
+/* ---- Reader engagement: Share cards, Related posts & Comments ---- */
+
+test('selectRelatedPosts ranks same category and shared title tokens highest', async () => {
+  const { selectRelatedPosts } = require('../../server/public-blog');
+  const current = { docId: 'd0', title: 'Pocket Cloud Cluster Guide', category: 'Engineering', published: true };
+  const posts = [
+    current,
+    { docId: 'd1', title: 'Unrelated Recipe', category: 'Food', isoDate: '2026-03-01', published: true },
+    { docId: 'd2', title: 'Cluster Deployment Loop', category: 'Engineering', isoDate: '2026-02-01', published: true },
+    { docId: 'd3', title: 'Draft Hidden', category: 'Engineering', isoDate: '2026-04-01', published: false },
+    { docId: 'd4', title: 'Pocket Cloud Automation', category: 'Tutorial', isoDate: '2026-03-10', published: true },
+    { docId: 'd5', title: 'Design Notes', category: 'Design', isoDate: '2026-01-01', published: true },
+  ];
+  const related = selectRelatedPosts(current, posts, 3);
+  expect(related.map((p) => p.docId)).toEqual(['d2', 'd4', 'd1']);
+});
+
+test('SSR HTML includes fallback OG SVG card, image dimensions, and related posts nav', async ({ request }) => {
+  const postRes = await request.get('/public/sheet-062/post/1x5PFakeDocIdForCommunityGuidelinesBlog');
+  expect(postRes.status()).toBe(200);
+  const html = await postRes.text();
+  expect(html).toContain('<meta property="og:site_name" content="Team Blog">');
+  expect(html).toContain('<meta property="og:image:width" content="1280">');
+  expect(html).toContain('<meta property="og:image:height" content="720">');
+  expect(html).toContain('/public/sheet-062/post/1x5PFakeDocIdForCommunityGuidelinesBlog/og-image.svg">');
+  expect(html).toContain('<nav class="ssr-related-posts" aria-label="Related posts">');
+
+  const svgRes = await request.get('/public/sheet-062/post/1x5PFakeDocIdForCommunityGuidelinesBlog/og-image.svg');
+  expect(svgRes.status()).toBe(200);
+  expect(svgRes.headers()['content-type']).toContain('image/svg+xml');
+  const svg = await svgRes.text();
+  expect(svg).toContain('<svg');
+  expect(svg).toContain('Waymark Community Guidelines');
+});
+
+test('public blog comments API reads, posts, rejects honeypot, and enforces rate limit', async ({ request }) => {
+  const docId = FIRST_POST_DOC_ID;
+  const getRes = await request.get(`/api/public-blog/comments?sheetId=sheet-062&docId=${docId}`);
+  expect(getRes.status()).toBe(200);
+  const getJson = await getRes.json();
+  expect(getJson.ok).toBe(true);
+  expect(getJson.comments.length).toBeGreaterThanOrEqual(1);
+
+  const spamRes = await request.post('/api/public-blog/comments', {
+    data: { sheetId: 'sheet-062', docId, author: 'Bot', comment: 'Buy spam', website: 'https://spam.example' },
+  });
+  expect(spamRes.status()).toBe(400);
+
+  const postRes = await request.post('/api/public-blog/comments', {
+    data: { sheetId: 'sheet-062', docId, author: 'Jamie', comment: 'Great post on Waymark!' },
+  });
+  expect(postRes.status()).toBe(201);
+
+  const afterRes = await request.get(`/api/public-blog/comments?sheetId=sheet-062&docId=${docId}`);
+  const afterJson = await afterRes.json();
+  expect(afterJson.comments.some((c) => c.author === 'Jamie' && c.comment === 'Great post on Waymark!')).toBe(true);
+});
+
+test('interactive reader renders share bar, 3 related posts navigation, and live comments submission', async ({ page }) => {
+  await setupPublicApp(page);
+  await page.goto('/public/sheet-062/post/' + FIRST_POST_DOC_ID);
+  await page.waitForSelector('.blog-reader-page:not(.blog-reader-loading)', { timeout: 8000 });
+
+  await expect(page.locator('.blog-share-bar')).toBeVisible();
+  await expect(page.locator('.blog-share-chip', { hasText: 'Bluesky' })).toBeVisible();
+  await expect(page.locator('.blog-related-card')).toHaveCount(3);
+  await expect(page.locator('.blog-comments-section')).toBeVisible();
+  await expect(page.locator('.blog-comment-item').first()).toContainText('Sam Rivera');
+
+  // Submit a new comment
+  await page.locator('.blog-comment-input').fill('Reader E2E');
+  await page.locator('.blog-comment-textarea').fill('Clean related posts and comments!');
+  await page.click('.blog-comment-submit');
+  await expect(page.locator('.blog-comment-item', { hasText: 'Reader E2E' })).toBeVisible({ timeout: 5000 });
+
+  // Navigate to a related post in-place
+  const relatedTitle = await page.locator('.blog-related-card .blog-related-title').first().textContent();
+  await page.locator('.blog-related-card').first().click();
+  await page.waitForSelector('.blog-reader-page:not(.blog-reader-loading)', { timeout: 8000 });
+  await expect(page.locator('.blog-reader-nav-title')).toContainText(relatedTitle.trim());
 });

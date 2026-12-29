@@ -67,7 +67,7 @@ Record your findings. Classify each as:
 
 ## 3. E2E TESTS
 
-Run the full Playwright suite on the current branch (from Pocket Cloud AGY, `npm test` automatically distributes specs across `big-flexyboy-ubuntu` + Android phones; use `npm run test:local` or `WAYMARK_E2E_LOCAL_ONLY=1` for local-only runs):
+Run the full Playwright suite on the current branch (from Pocket Cloud AGY, `npm test` automatically distributes specs across `workstation-1` + Android phones; use `npm run test:local` or `WAYMARK_E2E_LOCAL_ONLY=1` for local-only runs):
 
 ```bash
 npm test 2>&1 | tail -40
@@ -137,7 +137,7 @@ Write to `generated/qa-verdicts/row-{ROW}-verdict.md`:
 ### 4.2 Post Verdict to Workboard
 
 ```bash
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js note {ROW} "QA VERDICT: {✅/⚠️/❌} {PASS/MIXED/FAIL} | E2E: {passed}/{total} | Code: {OK/issues} | {one-line summary}" --agent waymark-manual-qa
 ```
 

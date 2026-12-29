@@ -927,3 +927,44 @@ test('SheetWebRtcPeer keeps _connected true when one of several peers drops', as
   expect(peer._remotePeerId).toBe('peer-B');
   peer.destroy();
 });
+
+test('WaysideOrchestrator uses quota-safe poll defaults, idle backoff, and 429 rate-limit backoff', async () => {
+  const {
+    WaysideOrchestrator,
+    POLL_INTERVAL_MS,
+    IDLE_POLL_INTERVAL_MS,
+    PRESENCE_INTERVAL_MS,
+    DISCOVERY_INTERVAL_MS,
+    WEBRTC_POLL_INTERVAL_MS,
+  } = await import('../../scripts/wayside-orchestrator.mjs');
+
+  expect(POLL_INTERVAL_MS).toBeGreaterThanOrEqual(30000);
+  expect(IDLE_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(120000);
+  expect(PRESENCE_INTERVAL_MS).toBeGreaterThanOrEqual(120000);
+  expect(DISCOVERY_INTERVAL_MS).toBeGreaterThanOrEqual(300000);
+  expect(WEBRTC_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(30000);
+
+  const orch = new WaysideOrchestrator({
+    sheetId: 'quota-test-ledger',
+    pollIntervalMs: 30000,
+    idlePollIntervalMs: 120000,
+    idleAfterMs: 300000,
+  });
+
+  const now = 1_000_000;
+  // Idle by default (lastActivityMs === 0) -> uses idlePollIntervalMs.
+  expect(orch.getEffectivePollIntervalMs(now)).toBe(120000);
+
+  // Recent activity -> uses active pollIntervalMs.
+  orch.lastActivityMs = now - 60_000;
+  expect(orch.getEffectivePollIntervalMs(now)).toBe(30000);
+
+  // Activity older than idleAfterMs -> falls back to idlePollIntervalMs.
+  orch.lastActivityMs = now - 300_001;
+  expect(orch.getEffectivePollIntervalMs(now)).toBe(120000);
+
+  // Rate limit backoff overrides both active and idle intervals when larger.
+  orch.lastActivityMs = now - 10_000;
+  orch._rateLimitBackoffMs = 240_000;
+  expect(orch.getEffectivePollIntervalMs(now)).toBe(240_000);
+});

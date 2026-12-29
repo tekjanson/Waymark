@@ -51,7 +51,7 @@ const STUN_SERVERS = [
 ];
 
 export class SheetWebRtcPeer {
-    constructor({ sheetId, getToken, peerId, displayName, bufferFile, onMessage, onConnect, tabName, blockStart, initiatorRule }) {
+    constructor({ sheetId, getToken, peerId, displayName, bufferFile, onMessage, onConnect, tabName, blockStart, initiatorRule, pollMs }) {
         this.sheetId = sheetId;
         this._getTokenFn = getToken || null;
         this.peerId = peerId || randomBytes(4).toString('hex').slice(0, 8);
@@ -62,6 +62,7 @@ export class SheetWebRtcPeer {
         this.tabName = tabName || 'Sheet1';
         this.blockStart = Number.isFinite(blockStart) && blockStart >= 1 ? blockStart : BLOCK_START;
         this._initiatorRule = initiatorRule || 'block';
+        this.pollMs = Number.isFinite(pollMs) && pollMs > 0 ? pollMs : POLL_MS;
 
         this.block = -1;
         this.destroyed = false;
@@ -80,7 +81,8 @@ export class SheetWebRtcPeer {
         this._remoteNonces = new Map();
         // Per-peer adaptive thrash score used by slave timing.
         this._slaveThrashScore = new Map();
-        this._nextPollDelayMs = POLL_MS;
+        this._nextPollDelayMs = this.pollMs;
+        this._rateLimitBackoffMs = 0;
 
         // Backward-compat single-peer references kept for broadcast() / sendKeyExchangeTo()
         this._dc = null;
@@ -96,7 +98,7 @@ export class SheetWebRtcPeer {
                 TOTAL_ROWS,
                 ALIVE_TTL,
                 OFFER_MAX_AGE,
-                POLL_MS,
+                POLL_MS: this.pollMs,
                 HEARTBEAT_MS,
                 DC_PING_MS,
                 DC_PONG_TIMEOUT_MS,
@@ -368,16 +370,22 @@ export class SheetWebRtcPeer {
                 if (this.destroyed) return;
                 try {
                     await this._poll(range);
+                    this._rateLimitBackoffMs = 0;
                 } catch (e) {
+                    if (/\b429\b|RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED/i.test(e?.message || '')) {
+                        this._rateLimitBackoffMs = this._rateLimitBackoffMs
+                            ? Math.min(this._rateLimitBackoffMs * 2, 300_000)
+                            : 60_000;
+                    }
                     console.error('[poll]', e?.message);
                 } finally {
                     if (!this.destroyed) {
-                        scheduleNextPoll(this._nextPollDelayMs || POLL_MS);
+                        scheduleNextPoll(Math.max(this._nextPollDelayMs || this.pollMs, this._rateLimitBackoffMs || 0));
                     }
                 }
             }, delayMs);
         };
-        scheduleNextPoll(POLL_MS);
+        scheduleNextPoll(this.pollMs);
 
         // ── DC ping/pong keepalive every DC_PING_MS ──
         this._pingTimer = setInterval(() => {
@@ -1168,12 +1176,12 @@ export class SheetWebRtcPeer {
         for (const info of aliveById.values()) {
             if (info.block > highestRemoteBlock) highestRemoteBlock = info.block;
         }
-        if (highestRemoteBlock <= this.block) return POLL_MS;
+        if (highestRemoteBlock <= this.block) return this.pollMs;
         let worstScore = 0;
         for (const score of this._slaveThrashScore.values()) {
             if (score > worstScore) worstScore = score;
         }
-        return Math.min(POLL_MS + MAX_SLAVE_POLL_OFFSET_MS, POLL_MS + 150 + worstScore * 120);
+        return Math.min(this.pollMs + MAX_SLAVE_POLL_OFFSET_MS, this.pollMs + 150 + worstScore * 120);
     }
 
     _peerIdJitter() {

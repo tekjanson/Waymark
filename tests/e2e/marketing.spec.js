@@ -370,3 +370,52 @@ test('worker template shows metrics handler badge with amber color', async ({ pa
   const metricsBadge = page.locator('.worker-handler-badge').filter({ hasText: /metrics/i });
   await expect(metricsBadge.first()).toBeVisible();
 });
+
+/* ---------- Serial date formatting, stage filter pills, and mobile layout ---------- */
+
+test('marketing formats Google Sheets serial dates cleanly and filters by stage', async ({ page }) => {
+  await setupApp(page);
+  await page.route('**/__fixtures/sheets/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'sheet-059',
+        title: 'Pocket Cloud Video Content Workbench',
+        sheetTitle: 'Workbench',
+        values: [
+          ['Post', 'Platform', 'Status', 'Topic', 'Posted Date', 'Likes', 'Shares', 'Comments', 'Views', 'Link', 'Takeaway'],
+          ['Pocket Cloud Video Demo', 'YouTube', 'Posted', 'Personal AI Cloud', '46370', '12', '1', '3', '90', 'https://youtu.be/MaW2QLNuyao', '16:9 · v16'],
+          ['Daily Slop Short', 'YouTube Shorts', 'Idea', 'Robotics', '', '0', '0', '0', '0', '', '9:16 · draft'],
+        ],
+      }),
+    });
+  });
+
+  await navigateToSheet(page, 'sheet-059');
+  await page.waitForSelector('.marketing-card', { timeout: 5000 });
+
+  const dateText = await page.locator('.marketing-card-date').first().textContent();
+  expect(dateText).toContain('Dec 14, 2026');
+  expect(dateText).not.toContain('46370');
+  await expect(page.locator('.marketing-card-platform').nth(1)).toContainText('YT Shorts');
+
+  // Filter to Idea only, then back to All
+  await page.click('.marketing-filter-btn[data-stage="idea"]');
+  await expect(page.locator('.marketing-card:not(.hidden)')).toHaveCount(1);
+  await page.click('.marketing-filter-btn[data-stage="all"]');
+  await expect(page.locator('.marketing-card:not(.hidden)')).toHaveCount(2);
+});
+
+test('marketing mobile 390x844 layout has zero horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setupApp(page);
+  await navigateToSheet(page, 'sheet-059');
+  await page.waitForSelector('.marketing-card', { timeout: 5000 });
+
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+});

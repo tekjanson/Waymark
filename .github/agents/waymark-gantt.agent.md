@@ -212,7 +212,7 @@ Break the task into discrete work items and record them in a Waymark kanban boar
 
 3. **Update the workboard** to show the plan is live:
    ```bash
-   GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+   GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
      node scripts/update-workboard.js note {workboardRow} "Plan: {PLAN_ID} | {N} items queued — starting research" --agent waymark-gantt
    ```
 
@@ -265,7 +265,7 @@ Work through the plan cards one at a time. For each card in "To Do" status:
    ```
    **Update the workboard** so the user sees live progress:
    ```bash
-   GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+   GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
      node scripts/update-workboard.js note {workboardRow} "Research {doneCount}/{totalCount}: '{item title}' complete" --agent waymark-gantt
    ```
 
@@ -281,7 +281,7 @@ With all research complete, write the data to the target Waymark sheet.
 
 1. **Update the workboard** to signal implementation is starting:
    ```bash
-   GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+   GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
      node scripts/update-workboard.js note {workboardRow} "Writing {N} items to sheet — {targetSpreadsheetId or 'new sheet'}" --agent waymark-gantt
    ```
 
@@ -372,9 +372,9 @@ Use `NEEDS-REVIEW` in the log (and as a note on the workboard QA update) if any 
 
 **After synthesis, update the workboard to QA:**
 ```bash
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js stage {workboardRow} "QA" --agent waymark-gantt
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js note {workboardRow} "Sheet: {targetSpreadsheetId} | Plan: {PLAN_ID} | {N} items | {N} synthesis fixes | {PASS / NEEDS-REVIEW}" --agent waymark-gantt
 ```
 

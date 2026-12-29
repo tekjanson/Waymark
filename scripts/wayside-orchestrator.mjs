@@ -46,8 +46,12 @@ const CHAT_TAB = 'Chat';
 const SHARED_DOCS_TAB = 'Shared_Docs';
 const PRESENCE_TAB = 'Presence';
 const SIGNALING_TAB = 'WebRTC_Signaling';
-const POLL_INTERVAL_MS = parseInt(process.env.WAYSIDE_POLL_INTERVAL_MS || '4000', 10);
-const PRESENCE_INTERVAL_MS = parseInt(process.env.WAYSIDE_PRESENCE_INTERVAL_MS || '30000', 10);
+export const POLL_INTERVAL_MS = parseInt(process.env.WAYSIDE_POLL_INTERVAL_MS || '30000', 10);
+export const IDLE_POLL_INTERVAL_MS = parseInt(process.env.WAYSIDE_IDLE_POLL_INTERVAL_MS || '120000', 10);
+export const IDLE_AFTER_MS = parseInt(process.env.WAYSIDE_IDLE_AFTER_MS || '300000', 10);
+export const PRESENCE_INTERVAL_MS = parseInt(process.env.WAYSIDE_PRESENCE_INTERVAL_MS || '120000', 10);
+export const DISCOVERY_INTERVAL_MS = parseInt(process.env.WAYSIDE_DISCOVERY_INTERVAL_MS || '300000', 10);
+export const WEBRTC_POLL_INTERVAL_MS = parseInt(process.env.WAYMARK_POLL_MS || '30000', 10);
 const MAX_CONV_TURNS = parseInt(process.env.WAYSIDE_MAX_CONV_TURNS || '20', 10);
 const MAX_TURN_CHARS = parseInt(process.env.WAYSIDE_MAX_TURN_CHARS || '1200', 10);
 const CONVERSATIONS_FILE = path.join(ROOT, '.waymark', 'orchestrator-conversations.json');
@@ -207,15 +211,22 @@ export async function appendTabRows(sheetId, tabName, rows) {
   });
 }
 
+function isRateLimitError(err) {
+  return /\b429\b|RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED/i.test(err?.message || '');
+}
+
 /**
  * Read all rows from a spreadsheet tab.
  */
-export async function readTabRows(sheetId, tabName) {
+export async function readTabRows(sheetId, tabName, { throwOnRateLimit = false } = {}) {
   try {
     const safeTab = quoteTabTitle(tabName);
     const data = await sheetsApi(`/${sheetId}/values/${encodeURIComponent(safeTab)}`);
     return data.values || [];
   } catch (err) {
+    if (throwOnRateLimit && isRateLimitError(err)) {
+      throw err;
+    }
     return [];
   }
 }
@@ -929,6 +940,10 @@ export class WaysideOrchestrator {
     this.group = String(opts.group || '').trim();
     this.allowedUsers = parseEmailList(opts.allowedUsers ?? process.env.WAYSIDE_ALLOWED_USERS);
     this.pollIntervalMs = opts.pollIntervalMs || POLL_INTERVAL_MS;
+    this.idlePollIntervalMs = opts.idlePollIntervalMs || IDLE_POLL_INTERVAL_MS;
+    this.idleAfterMs = opts.idleAfterMs ?? IDLE_AFTER_MS;
+    this.lastActivityMs = opts.lastActivityMs ?? 0;
+    this._rateLimitBackoffMs = 0;
     this.presenceIntervalMs = opts.presenceIntervalMs || PRESENCE_INTERVAL_MS;
 
     this.peer = null;
@@ -1238,6 +1253,28 @@ export class WaysideOrchestrator {
     console.log('[WaysideOrchestrator] Single polling pass complete.');
   }
 
+  /**
+   * Compute the next Chat tab poll delay based on recent chat activity and 429 backoff.
+   * @param {number} [now]
+   * @returns {number}
+   */
+  getEffectivePollIntervalMs(now = Date.now()) {
+    const isActive = this.lastActivityMs > 0 && (now - this.lastActivityMs) < this.idleAfterMs;
+    const base = isActive ? this.pollIntervalMs : Math.max(this.pollIntervalMs, this.idlePollIntervalMs);
+    return Math.max(base, this._rateLimitBackoffMs || 0);
+  }
+
+  _scheduleNextPoll() {
+    if (!this.running) return;
+    const delayMs = this.getEffectivePollIntervalMs();
+    this.pollTimer = setTimeout(async () => {
+      this.pollTimer = null;
+      if (!this.running) return;
+      await this.pollChatTab().catch(() => {});
+      this._scheduleNextPoll();
+    }, delayMs);
+  }
+
   async start() {
     await this._seedLedgerState();
 
@@ -1254,6 +1291,7 @@ export class WaysideOrchestrator {
       tabName: SIGNALING_TAB,
       blockStart: 2,
       initiatorRule: 'peerId',
+      pollMs: WEBRTC_POLL_INTERVAL_MS,
       onConnect: (remotePeerId) => {
         console.log(`[WaysideOrchestrator] WebRTC Peer connected: ${remotePeerId}`);
       },
@@ -1265,16 +1303,21 @@ export class WaysideOrchestrator {
       console.warn(`[WaysideOrchestrator] WebRTC signaling start warning: ${err.message}`);
     });
 
-    // Catch up immediately on any unanswered pre-boot messages, then start periodic polling
-    this.pollChatTab().catch(() => {});
-    this.pollTimer = setInterval(() => this.pollChatTab().catch(() => {}), this.pollIntervalMs);
-    console.log(`[WaysideOrchestrator] Online. Listening via WebRTC DataChannel + Sheet polling (${this.pollIntervalMs}ms).`);
+    // Catch up immediately on any unanswered pre-boot messages, then start adaptive polling
+    this.pollChatTab().catch(() => {}).finally(() => this._scheduleNextPoll());
+    console.log(`[WaysideOrchestrator] Online. Listening via WebRTC DataChannel + Sheet polling (active=${this.pollIntervalMs}ms, idle=${this.idlePollIntervalMs}ms).`);
   }
 
   async stop() {
     this.running = false;
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    if (this.presenceTimer) clearInterval(this.presenceTimer);
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.presenceTimer) {
+      clearInterval(this.presenceTimer);
+      this.presenceTimer = null;
+    }
     await this.publishPresence('offline').catch(() => {});
     if (this.peer) {
       try {
@@ -1435,7 +1478,8 @@ export class WaysideOrchestrator {
   async pollChatTab() {
     if (!this.running) return;
     try {
-      const rows = await readTabRows(this.sheetId, CHAT_TAB);
+      const rows = await readTabRows(this.sheetId, CHAT_TAB, { throwOnRateLimit: true });
+      this._rateLimitBackoffMs = 0;
       if (rows.length < 2) return;
 
       for (let i = 1; i < rows.length; i++) {
@@ -1513,6 +1557,12 @@ export class WaysideOrchestrator {
         }
       }
     } catch (err) {
+      if (isRateLimitError(err)) {
+        this._rateLimitBackoffMs = this._rateLimitBackoffMs
+          ? Math.min(this._rateLimitBackoffMs * 2, 300_000)
+          : 60_000;
+        console.warn(`[WaysideOrchestrator] Sheets API 429 rate limit hit; backing off Chat polling to ${this._rateLimitBackoffMs}ms.`);
+      }
       // transient network error, keep running
     }
   }
@@ -1520,6 +1570,7 @@ export class WaysideOrchestrator {
   queueMessageProcessing(item) {
     if (this.processedMessageIds.has(item.messageId)) return;
     this.processedMessageIds.add(item.messageId);
+    this.lastActivityMs = Date.now();
 
     // Instant feedback: the sender sees a typing indicator + "Thinking…" pill
     // immediately, even while this task waits behind others on its own thread.
@@ -2285,7 +2336,7 @@ if (isMainModule(import.meta.url)) {
             });
           }
         } catch {}
-      }, 15_000);
+      }, DISCOVERY_INTERVAL_MS);
     }
 
     const shutdown = async () => {

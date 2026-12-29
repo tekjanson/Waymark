@@ -6,7 +6,10 @@ const config = require('./config');
 const setupAuth = require('./auth');
 const { createGitHubSource, isValidRef } = require('./github-source');
 const {
+  SAFE_INDEXNOW_KEY_RE,
   fetchPublicDocContent,
+  selectRelatedPosts,
+  renderFallbackOgSvg,
   renderSsrArticleHtml,
   notifyBlogSyndication,
 } = require('./public-blog');
@@ -77,7 +80,7 @@ app.use((_req, res, next) => {
         "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://apis.google.com",
         // Fleet webhook is always a local tool — whitelist localhost so any user
         // can configure a local webhook URL via the ⚙️ button on any deployment.
-        "connect-src 'self' ws://localhost:9001 http://localhost:* http://127.0.0.1:* https://www.googleapis.com https://sheets.googleapis.com https://oauth2.googleapis.com https://drive.googleapis.com https://generativelanguage.googleapis.com https://docs.google.com https://api.openai.com",
+        "connect-src 'self' ws://localhost:9001 http://localhost:* http://127.0.0.1:* https://www.googleapis.com https://sheets.googleapis.com https://oauth2.googleapis.com https://drive.googleapis.com https://generativelanguage.googleapis.com https://docs.google.com https://api.openai.com https://public.api.bsky.app",
         "frame-src https://docs.google.com",
         "img-src 'self' https://*.googleusercontent.com https://drive.google.com data: blob:",
         "style-src 'self' 'unsafe-inline'",
@@ -141,8 +144,9 @@ const _htmlCacheByRef = new Map();
 function buildIndexHtml(req) {
   // Determine the ref for THIS specific user's request.
   const currentRef = config.WAYMARK_LOCAL ? config.GITHUB_REF : getRefForRequest(req);
+  const isPreviewRef = currentRef !== config.GITHUB_REF;
   const sha = !config.WAYMARK_LOCAL ? githubSource.getContentShaForRef(currentRef) : null;
-  const assetVer = (sha ? sha.slice(0, 12) : '') || gitHash || '';
+  const assetVer = (!config.WAYMARK_LOCAL && !isPreviewRef && sha) ? sha.slice(0, 12) : '';
 
   // Serve from per-ref in-memory cache when the content SHA hasn't changed.
   if (!config.WAYMARK_LOCAL) {
@@ -210,8 +214,9 @@ function buildIndexHtml(req) {
     html = html.replace('</body>', `${buildSettingsRefInjector(currentRef)}\n</body>`);
     if (assetVer) {
       html = html
-        .replace('href="css/style.css"', `href="css/style.css?v=${assetVer}"`)
-        .replace('src="js/app.js"', `src="js/app.js?v=${assetVer}"`);
+        .replace('href="css/style.css"', `href="v/${assetVer}/css/style.css"`)
+        .replace('src="js/app.js"', `src="v/${assetVer}/js/app.js"`)
+        .replace('src="js/vendor/web-js-cli.umd.js"', `src="v/${assetVer}/js/vendor/web-js-cli.umd.js"`);
     }
   }
 
@@ -222,35 +227,18 @@ function buildIndexHtml(req) {
   return { html, currentRef, assetVer };
 }
 
-function sendIndexHtml(res, html, req, assetVer) {
+function sendIndexHtml(res, html) {
   // Vary: Cookie ensures any caching layer (proxy, CDN) keys responses
   // on the user's cookies — preventing User A's ref from being served to User B.
   res.setHeader('Vary', 'Cookie');
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   if (gitHash) res.setHeader('X-Waymark-Hash', gitHash);
-  if (
-    !config.WAYMARK_LOCAL
-    && req
-    && req.method === 'GET'
-    && assetVer
-    && req.cookies?.wm_asset_ver !== assetVer
-  ) {
-    // Purge stale browser HTTP disk cache (e.g. old 4h Cloudflare max-age
-    // ES module entries on mobile browsers) once per deployed content SHA,
-    // without touching cookies, localStorage, or OAuth sessions.
-    res.setHeader('Clear-Site-Data', '"cache"');
-    res.cookie('wm_asset_ver', assetVer, {
-      path: basePath || '/',
-      sameSite: 'lax',
-      maxAge: 365 * 24 * 60 * 60 * 1000,
-    });
-  }
   res.type('html').send(html);
 }
 
 function serveIndex(req, res) {
-  const { html, assetVer } = buildIndexHtml(req);
-  sendIndexHtml(res, html, req, assetVer);
+  const { html } = buildIndexHtml(req);
+  sendIndexHtml(res, html);
 }
 
 /* ---------- Server-injected settings version sync ---------- */
@@ -488,10 +476,25 @@ setupAuth(router);
 const _publicBlogCache = new Map();
 const _knownPublishedDocs = new Map();
 const _notifyRateLimit = new Map();
+const _publicCommentsCache = new Map();
+const _commentRateLimit = new Map();
+const _localBlogComments = [
+  {
+    docId: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms',
+    author: 'Sam Rivera',
+    comment: 'Super helpful walkthrough for getting started with public sheets.',
+    date: '2026-01-16',
+    status: 'Published',
+  },
+];
 const PUBLIC_BLOG_CACHE_TTL_MS = 5 * 60 * 1000;
+const PUBLIC_COMMENTS_CACHE_TTL_MS = 60 * 1000;
 const PUBLIC_BLOG_CACHE_MAX = 50;
 const NOTIFY_RATE_LIMIT_MS = 60 * 1000;
+const COMMENT_RATE_WINDOW_MS = 15 * 60 * 1000;
+const COMMENT_RATE_MAX = 5;
 const SAFE_SHEET_ID_RE = /^[a-zA-Z0-9_-]{5,64}$/;
+const SAFE_COMMENT_DOC_ID_RE = /^[a-zA-Z0-9_-]{10,64}$/;
 
 function escapeHtmlAttr(str) {
   return String(str || '')
@@ -600,6 +603,8 @@ function parseBlogRowsToPosts(rows) {
   const photoIdx = lower.findIndex((h) => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
   const summaryIdx = lower.findIndex((h) => /^(summary|excerpt|description|subtitle|dek)$/.test(h));
   const authorUrlIdx = lower.findIndex((h) => /^(author.?url|author.?link|profile.?url|writer.?url)$/.test(h));
+  const commentsSheetIdx = lower.findIndex((h) => /^(comments?.?sheet|comments?.?id|comments?.?url)$/.test(h));
+  const blueskyThreadIdx = lower.findIndex((h) => /^(bluesky.?thread|bluesky|bsky.?thread|bsky|at.?uri)$/.test(h));
 
   const posts = [];
   for (const row of rows.slice(1)) {
@@ -612,6 +617,10 @@ function parseBlogRowsToPosts(rows) {
       const parsed = new Date(rawDate);
       if (!Number.isNaN(parsed.getTime())) isoDate = parsed.toISOString();
     }
+    const rawCommentsSheet = commentsSheetIdx >= 0 ? String(row[commentsSheetIdx] || '').trim() : '';
+    const commentsSheetId = rawCommentsSheet
+      ? (extractDocIdServer(rawCommentsSheet) || (SAFE_SHEET_ID_RE.test(rawCommentsSheet) ? rawCommentsSheet : ''))
+      : '';
     posts.push({
       title,
       docId,
@@ -623,6 +632,8 @@ function parseBlogRowsToPosts(rows) {
       published: statusIdx >= 0 ? isPublishedStatusServer(row[statusIdx]) : false,
       photo: photoIdx >= 0 ? normalizeBlogPhotoServer(row[photoIdx]) : '',
       summary: summaryIdx >= 0 ? String(row[summaryIdx] || '').trim().replace(/\s+/g, ' ') : '',
+      commentsSheet: commentsSheetId,
+      blueskyThread: blueskyThreadIdx >= 0 ? String(row[blueskyThreadIdx] || '').trim() : '',
     });
   }
   return posts;
@@ -751,6 +762,8 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null,
       || (docContent && docContent.excerpt)
       || [post.category, post.author ? `By ${post.author}` : ''].filter(Boolean).join(' · ')
       || 'Article on Waymark';
+    const fallbackOgImage = `${indexUrl}/post/${encodeURIComponent(post.docId)}/og-image.svg`;
+    const ogImage = post.photo || fallbackOgImage;
     out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(post.title)} — Waymark</title>`);
     out = out.replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${escapeHtmlAttr(desc)}">`);
     out = out.replace(
@@ -761,14 +774,16 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null,
     out = out.replace(/<meta\s+property="og:type"[^>]*>/i, '<meta property="og:type" content="article">');
     out = out.replace(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}">`);
     out = out.replace(/<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${escapeHtmlAttr(desc)}">`);
-    if (post.photo) {
-      out = out.replace(/<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${escapeHtmlAttr(post.photo)}">`);
-    }
+    out = out.replace(/<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}">`);
     const extraMeta = [
-      `<meta name="twitter:card" content="${post.photo ? 'summary_large_image' : 'summary'}">`,
+      `<meta property="og:site_name" content="${escapeHtmlAttr(blogTitle)}">`,
+      '<meta property="og:image:width" content="1280">',
+      '<meta property="og:image:height" content="720">',
+      '<meta name="twitter:card" content="summary_large_image">',
       `<meta name="twitter:title" content="${escapeHtmlAttr(post.title)}">`,
       `<meta name="twitter:description" content="${escapeHtmlAttr(desc)}">`,
-      post.photo ? `<meta name="twitter:image" content="${escapeHtmlAttr(post.photo)}">` : '',
+      `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}">`,
+      `<meta name="twitter:image:alt" content="${escapeHtmlAttr(post.title)}">`,
       post.author ? `<meta property="article:author" content="${escapeHtmlAttr(post.author)}">` : '',
       post.isoDate ? `<meta property="article:published_time" content="${escapeHtmlAttr(post.isoDate)}">` : '',
     ].filter(Boolean);
@@ -789,14 +804,12 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null,
           url: /^https?:\/\//i.test(post.authorUrl || '') ? post.authorUrl : indexUrl,
         },
       } : {}),
-      ...(post.photo ? {
-        image: {
-          '@type': 'ImageObject',
-          url: post.photo,
-          width: 1280,
-          height: 720,
-        },
-      } : {}),
+      image: {
+        '@type': 'ImageObject',
+        url: ogImage,
+        width: 1280,
+        height: 720,
+      },
       publisher: {
         '@type': 'Organization',
         name: blogTitle,
@@ -810,19 +823,30 @@ function applyPublicBlogSeo(html, { req, sheetId, docId = null, blogData = null,
     extraMeta.push(`<script id="blog-json-ld" type="application/ld+json">${safeLd}</script>`);
     out = out.replace('</head>', `  ${extraMeta.join('\n  ')}\n</head>`);
 
+    const relatedPosts = selectRelatedPosts(post, publishedPosts, 3);
     const ssrArticle = renderSsrArticleHtml({
       post,
       docContent,
       indexUrl,
       blogTitle,
+      relatedPosts,
     });
     if (ssrArticle) {
       out = out.replace(/<body\b[^>]*>/i, (m) => `${m}\n${ssrArticle}`);
     }
   } else if (publishedPosts.length > 0) {
     const idxDesc = `Published articles on ${blogTitle}`;
+    const idxOgImage = `${indexUrl}/og-image.svg`;
     out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(blogTitle)} — Waymark</title>`);
     out = out.replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${escapeHtmlAttr(idxDesc)}">`);
+    out = out.replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${escapeHtmlAttr(blogTitle)}">`);
+    out = out.replace(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${escapeHtmlAttr(indexUrl)}">`);
+    out = out.replace(/<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${escapeHtmlAttr(idxDesc)}">`);
+    out = out.replace(/<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${escapeHtmlAttr(idxOgImage)}">`);
+    out = out.replace(
+      '</head>',
+      `  <meta property="og:site_name" content="${escapeHtmlAttr(blogTitle)}">\n  <meta property="og:image:width" content="1280">\n  <meta property="og:image:height" content="720">\n  <meta name="twitter:card" content="summary_large_image">\n  <meta name="twitter:image" content="${escapeHtmlAttr(idxOgImage)}">\n  <meta name="twitter:image:alt" content="${escapeHtmlAttr(blogTitle)}">\n</head>`
+    );
     const items = publishedPosts
       .map((p) => `<li><a href="${escapeHtmlAttr(`${basePath}/public/${sheetId}/post/${p.docId}`)}">${escapeHtmlAttr(p.title)}</a></li>`)
       .join('');
@@ -1014,6 +1038,272 @@ router.post('/api/public-blog/notify', async (req, res) => {
   return res.json({ ok: true, sheetId, publishedCount: published.length, notified });
 });
 
+function parseCommentRows(rows, targetDocId) {
+  if (!Array.isArray(rows) || rows.length < 2) return [];
+  const lower = rows[0].map((h) => String(h || '').trim().toLowerCase());
+  const docIdx = lower.findIndex((h) => /^(doc.?id|doc|post.?id|article)$/.test(h));
+  const authorIdx = lower.findIndex((h) => /^(author|name|by|user)$/.test(h));
+  const commentIdx = lower.findIndex((h) => /^(comment|message|body|text)$/.test(h));
+  const dateIdx = lower.findIndex((h) => /^(date|created|when|timestamp)$/.test(h));
+  const statusIdx = lower.findIndex((h) => /^(status|state|visibility)$/.test(h));
+  if (authorIdx < 0 || commentIdx < 0) return [];
+
+  const comments = [];
+  for (const row of rows.slice(1)) {
+    const rowDocId = docIdx >= 0 ? String(row[docIdx] || '').trim() : targetDocId;
+    if (docIdx >= 0 && rowDocId !== targetDocId) continue;
+    const status = statusIdx >= 0 ? String(row[statusIdx] || '').trim() : 'Published';
+    if (status && !/^(published|approved|visible|public)$/i.test(status)) continue;
+    const author = String(row[authorIdx] || '').trim();
+    const comment = String(row[commentIdx] || '').trim();
+    if (!author || !comment) continue;
+    comments.push({
+      docId: rowDocId,
+      author,
+      comment,
+      date: dateIdx >= 0 ? String(row[dateIdx] || '').trim() : '',
+      status: status || 'Published',
+    });
+  }
+  return comments;
+}
+
+async function fetchPublicCommentsCsv(commentsSheetId, { forceRefresh = false } = {}) {
+  if (!SAFE_SHEET_ID_RE.test(String(commentsSheetId || ''))) return [];
+  if (!forceRefresh) {
+    const cached = _publicCommentsCache.get(commentsSheetId);
+    if (cached && (Date.now() - cached.fetchedAt) < PUBLIC_COMMENTS_CACHE_TTL_MS) {
+      return cached.rows;
+    }
+  }
+  const https = require('https');
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(commentsSheetId)}/gviz/tq?tqx=out:csv&headers=1`;
+  const csvText = await new Promise((resolve) => {
+    const req = https.get(csvUrl, { timeout: 5000 }, (resp) => {
+      if (resp.statusCode !== 200 || !/text\/csv/i.test(resp.headers['content-type'] || '')) {
+        resp.resume();
+        return resolve(null);
+      }
+      const chunks = [];
+      let total = 0;
+      resp.on('data', (chunk) => {
+        total += chunk.length;
+        if (total <= 512 * 1024) chunks.push(chunk);
+      });
+      resp.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+  const rows = csvText ? parseCsvRows(csvText) : [];
+  if (_publicCommentsCache.size >= PUBLIC_BLOG_CACHE_MAX) {
+    const oldest = _publicCommentsCache.keys().next().value;
+    if (oldest) _publicCommentsCache.delete(oldest);
+  }
+  _publicCommentsCache.set(commentsSheetId, { fetchedAt: Date.now(), rows });
+  return rows;
+}
+
+async function resolvePublicBlogCommentsSheetId(blogSheetId, docId, explicitCommentsSheetId) {
+  const explicit = String(explicitCommentsSheetId || '').trim();
+  if (SAFE_SHEET_ID_RE.test(explicit)) return explicit;
+  if (SAFE_SHEET_ID_RE.test(String(blogSheetId || ''))) {
+    const blogData = await fetchPublicBlogPosts(blogSheetId).catch(() => null);
+    const posts = blogData?.posts || [];
+    const postMatch = posts.find((p) => p.docId === docId && p.commentsSheet);
+    if (postMatch?.commentsSheet) return postMatch.commentsSheet;
+    const sheetDefault = posts.find((p) => p.commentsSheet);
+    if (sheetDefault?.commentsSheet) return sheetDefault.commentsSheet;
+  }
+  if (config.PUBLIC_BLOG_COMMENTS_SHEET_ID && SAFE_SHEET_ID_RE.test(config.PUBLIC_BLOG_COMMENTS_SHEET_ID)) {
+    return config.PUBLIC_BLOG_COMMENTS_SHEET_ID;
+  }
+  if (config.WAYMARK_LOCAL && blogSheetId === 'sheet-062') {
+    return 'local-blog-comments';
+  }
+  return '';
+}
+
+async function getServerSheetsWriteToken() {
+  if (config.PUBLIC_BLOG_COMMENTS_ACCESS_TOKEN) {
+    return config.PUBLIC_BLOG_COMMENTS_ACCESS_TOKEN;
+  }
+  const tokenPath = config.PUBLIC_BLOG_COMMENTS_TOKEN_PATH;
+  if (!tokenPath || !fs.existsSync(tokenPath)) return '';
+  try {
+    const saved = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
+    if (saved.access_token && Number(saved.expiry_date) > Date.now() + 60_000) {
+      return saved.access_token;
+    }
+    const clientId = saved.client_id || config.GOOGLE_CLIENT_ID;
+    const clientSecret = saved.client_secret || config.GOOGLE_CLIENT_SECRET;
+    if (!saved.refresh_token || !clientId || !clientSecret) return '';
+    const resp = await fetch(config.GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: saved.refresh_token,
+        client_id: clientId,
+        client_secret: clientSecret,
+      }).toString(),
+    });
+    const refreshed = await resp.json().catch(() => ({}));
+    if (!resp.ok || !refreshed.access_token) return '';
+    saved.access_token = refreshed.access_token;
+    saved.expiry_date = Date.now() + (Number(refreshed.expires_in) || 3600) * 1000;
+    try { fs.writeFileSync(tokenPath, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 }); } catch { /* ignore */ }
+    return saved.access_token;
+  } catch {
+    return '';
+  }
+}
+
+function checkCommentRateLimit(ipKey) {
+  const now = Date.now();
+  if (_commentRateLimit.size > 500) {
+    for (const [k, stamps] of _commentRateLimit.entries()) {
+      const fresh = stamps.filter((t) => now - t < COMMENT_RATE_WINDOW_MS);
+      if (fresh.length === 0) _commentRateLimit.delete(k);
+      else _commentRateLimit.set(k, fresh);
+    }
+  }
+  const recent = (_commentRateLimit.get(ipKey) || []).filter((t) => now - t < COMMENT_RATE_WINDOW_MS);
+  if (recent.length >= COMMENT_RATE_MAX) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((COMMENT_RATE_WINDOW_MS - (now - recent[0])) / 1000)) };
+  }
+  recent.push(now);
+  _commentRateLimit.set(ipKey, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+router.get('/api/public-blog/comments', async (req, res) => {
+  const sheetId = String(req.query?.sheetId || '').trim();
+  const docId = String(req.query?.docId || '').trim();
+  const explicitCommentsId = String(req.query?.commentsSheetId || '').trim();
+  if (!SAFE_COMMENT_DOC_ID_RE.test(docId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid docId' });
+  }
+  const commentsSheetId = await resolvePublicBlogCommentsSheetId(sheetId, docId, explicitCommentsId);
+  if (config.WAYMARK_LOCAL) {
+    const comments = _localBlogComments.filter((c) => c.docId === docId);
+    return res.json({ ok: true, docId, commentsSheetId: commentsSheetId || 'local-blog-comments', writeEnabled: true, comments });
+  }
+  if (!commentsSheetId) {
+    return res.json({ ok: true, docId, commentsSheetId: '', writeEnabled: false, comments: [] });
+  }
+  const rows = await fetchPublicCommentsCsv(commentsSheetId);
+  const comments = parseCommentRows(rows, docId);
+  const writeEnabled = Boolean(config.PUBLIC_BLOG_COMMENTS_ACCESS_TOKEN || (config.PUBLIC_BLOG_COMMENTS_TOKEN_PATH && fs.existsSync(config.PUBLIC_BLOG_COMMENTS_TOKEN_PATH)));
+  return res.json({ ok: true, docId, commentsSheetId, writeEnabled, comments });
+});
+
+router.post('/api/public-blog/comments', async (req, res) => {
+  const body = req.body || {};
+  if (String(body.website || body.hp || '').trim()) {
+    return res.status(400).json({ ok: false, error: 'Invalid submission' });
+  }
+  const sheetId = String(body.sheetId || '').trim();
+  const docId = String(body.docId || '').trim();
+  const author = String(body.author || '').trim();
+  const comment = String(body.comment || '').trim();
+  const explicitCommentsId = String(body.commentsSheetId || '').trim();
+  if (!SAFE_COMMENT_DOC_ID_RE.test(docId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid docId' });
+  }
+  if (author.length < 1 || author.length > 80) {
+    return res.status(400).json({ ok: false, error: 'Author name must be 1 to 80 characters' });
+  }
+  if (comment.length < 2 || comment.length > 2000) {
+    return res.status(400).json({ ok: false, error: 'Comment must be 2 to 2000 characters' });
+  }
+
+  const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+  const rl = checkCommentRateLimit(clientIp);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    return res.status(429).json({ ok: false, error: 'Too many comments; please try again shortly.' });
+  }
+
+  const commentsSheetId = await resolvePublicBlogCommentsSheetId(sheetId, docId, explicitCommentsId);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const statusStr = config.PUBLIC_BLOG_COMMENTS_DEFAULT_STATUS || 'Published';
+
+  if (config.WAYMARK_LOCAL) {
+    const entry = { docId, author, comment, date: dateStr, status: statusStr };
+    _localBlogComments.push(entry);
+    return res.status(201).json({ ok: true, comment: entry });
+  }
+
+  if (!commentsSheetId) {
+    return res.status(503).json({
+      ok: false,
+      code: 'COMMENTS_WRITE_UNCONFIGURED',
+      error: 'No comments sheet is configured for this blog post.',
+    });
+  }
+
+  const writeToken = await getServerSheetsWriteToken();
+  if (!writeToken) {
+    return res.status(503).json({
+      ok: false,
+      code: 'COMMENTS_WRITE_UNCONFIGURED',
+      error: 'Anonymous comment posting is not enabled on this server. Sign in with Waymark or reply on Bluesky.',
+    });
+  }
+
+  const appendRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(commentsSheetId)}/values/Sheet1!A:E:append?valueInputOption=USER_ENTERED`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${writeToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ values: [[docId, author, comment, dateStr, statusStr]] }),
+    }
+  );
+  if (!appendRes.ok) {
+    return res.status(502).json({ ok: false, error: `Failed to save comment (HTTP ${appendRes.status})` });
+  }
+  _publicCommentsCache.delete(commentsSheetId);
+  return res.status(201).json({
+    ok: true,
+    comment: { docId, author, comment, date: dateStr, status: statusStr },
+  });
+});
+
+if (SAFE_INDEXNOW_KEY_RE.test(config.INDEXNOW_KEY)) {
+  router.get(`/${config.INDEXNOW_KEY}.txt`, (_req, res) => {
+    res.type('text/plain').send(config.INDEXNOW_KEY);
+  });
+}
+
+router.get('/public/:sheetId/og-image.svg', async (req, res) => {
+  const { sheetId } = req.params;
+  const blogData = await fetchPublicBlogPosts(sheetId, { origin: getPublicOrigin(req) }).catch(() => null);
+  const svg = renderFallbackOgSvg({
+    title: blogData?.title || 'Waymark Blog',
+    blogTitle: blogData?.title || 'Waymark Blog',
+  });
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('image/svg+xml').send(svg);
+});
+
+router.get('/public/:sheetId/post/:docId/og-image.svg', async (req, res) => {
+  const { sheetId, docId } = req.params;
+  const blogData = await fetchPublicBlogPosts(sheetId, { origin: getPublicOrigin(req) }).catch(() => null);
+  const post = blogData?.posts?.find((p) => p.published && p.docId === docId) || null;
+  const svg = renderFallbackOgSvg({
+    title: post?.title || blogData?.title || 'Waymark Blog',
+    category: post?.category || '',
+    author: post?.author || '',
+    blogTitle: blogData?.title || 'Waymark Blog',
+  });
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('image/svg+xml').send(svg);
+});
+
 router.get('/public/:sheetId/post/:docId', async (req, res) => {
   const { sheetId, docId } = req.params;
   const { html, assetVer } = buildIndexHtml(req);
@@ -1051,6 +1341,16 @@ router.get('/public/:sheetId', async (req, res) => {
 // Misses fall through to the local public/ directory as a safety net.
 router.use(githubSource.middleware);
 
+// Fallback for /v/<hex>/... asset URLs if githubSource hasn't extracted yet
+router.use((req, res, next) => {
+  const m = req.url.match(/^\/v\/[a-fA-F0-9]{7,40}\/(.+)$/);
+  if (m) {
+    req.url = '/' + m[1];
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  }
+  next();
+});
+
 // index: false — prevent express.static from serving raw index.html;
 // the serveIndex handler above (and the SPA fallback below) inject runtime
 // config (e.g. __WAYMARK_BASE) that the client JS needs.
@@ -1083,9 +1383,21 @@ router.get('*', (req, res) => {
 /* ---------- Mount router at BASE_PATH ---------- */
 
 if (basePath) {
+  if (SAFE_INDEXNOW_KEY_RE.test(config.INDEXNOW_KEY)) {
+    app.get(`/${config.INDEXNOW_KEY}.txt`, (_req, res) => {
+      res.type('text/plain').send(config.INDEXNOW_KEY);
+    });
+  }
+  // Redirect /waymark → /waymark/ for clean URLs (must run BEFORE app.use(basePath, router))
+  app.use((req, res, next) => {
+    const urlPath = req.originalUrl.split('?')[0];
+    if (urlPath === basePath) {
+      const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+      return res.redirect(301, `${basePath}/${qs}`);
+    }
+    next();
+  });
   app.use(basePath, router);
-  // Redirect /waymark → /waymark/ for clean URLs
-  app.get(basePath, (_req, res) => res.redirect(301, basePath + '/'));
 } else {
   app.use('/', router);
 }

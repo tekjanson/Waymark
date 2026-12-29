@@ -139,7 +139,7 @@ const MOBILE_REFRESH_ORIGINS = new Set([
 function applyMobileCors(req, res) {
   const origin = req.headers.origin;
   if (!origin || typeof origin !== 'string') return;
-  let allowed = MOBILE_REFRESH_ORIGINS.has(origin);
+  let allowed = MOBILE_REFRESH_ORIGINS.has(origin) || Boolean(isAllowedBridgeOrigin(origin));
   if (!allowed) {
     try {
       const u = new URL(origin);
@@ -204,7 +204,7 @@ const isSecure = config.NODE_ENV === 'production';
 const REFRESH_COOKIE_OPTS = {
   httpOnly: true,
   secure: isSecure,
-  sameSite: isSecure ? 'strict' : 'lax',
+  sameSite: 'lax',
   path: (config.BASE_PATH || '') + '/auth',
   maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
 };
@@ -233,11 +233,25 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1']);
 function sanitizeReturnTo(raw) {
   if (typeof raw !== 'string') return null;
   const s = raw.trim();
-  if (!s || s.length > 256) return null;
+  if (!s || s.length > 512) return null;
   if (s.includes('\\') || s.includes('..') || s.includes(':')) return null;
   if (/[\x00-\x1f\x7f]/.test(s)) return null;
   if (!RETURN_TO_RE.test(s)) return null;
   return s;
+}
+
+function sanitizeBridgeReturnUrl(raw, expectedOrigin) {
+  if (typeof raw !== 'string' || !expectedOrigin) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.origin !== expectedOrigin) return null;
+  if (isAllowedBridgeOrigin(parsed.origin) !== expectedOrigin) return null;
+  return parsed.origin + parsed.pathname + parsed.search;
 }
 
 function isAllowedBridgeOrigin(origin) {
@@ -254,18 +268,55 @@ function isAllowedBridgeOrigin(origin) {
   return null;
 }
 
-function sendBridgeHtml(res, targetOrigin, payload) {
+function sendBridgeHtml(res, targetOrigin, payload, returnUrl) {
   const safePayload = JSON.stringify(payload).replace(/</g, '\\u003c');
   const safeOrigin = JSON.stringify(targetOrigin).replace(/</g, '\\u003c');
+  const safeReturnUrl = JSON.stringify(returnUrl || '').replace(/</g, '\\u003c');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(
     '<!doctype html><html lang="en"><head><meta charset="utf-8" />' +
     '<title>Waymark Sign-In</title></head>' +
     '<body><p>Signed in to Waymark. You may close this window.</p>' +
-    '<script>(function(){try{if(window.opener){window.opener.postMessage(' +
-    safePayload + ',' + safeOrigin + ');}}catch(e){}try{window.close();}catch(e){}})();</script>' +
+    '<script>(function(){var p=' + safePayload + ',o=' + safeOrigin + ',r=' + safeReturnUrl + ';' +
+    'try{if(window.opener){window.opener.postMessage(p,o);try{window.close();}catch(e){}return;}}catch(e){}' +
+    'if(r&&p&&p.blob){window.location.replace(r+"#waymark_blob="+encodeURIComponent(p.blob));return;}' +
+    'if(r&&p&&p.type==="waymark_auth_error"){window.location.replace(r+"#waymark_auth_error");}})();</script>' +
     '</body></html>'
+  );
+}
+
+function parseBridgeReturnTo(returnTo, bridgePrefix) {
+  if (!returnTo || !returnTo.startsWith(bridgePrefix)) return null;
+  try {
+    const u = new URL('https://local.invalid' + returnTo);
+    const targetOrigin = isAllowedBridgeOrigin(u.searchParams.get('origin'));
+    if (!targetOrigin) return null;
+    const mode = u.searchParams.get('mode') === 'redirect' ? 'redirect' : 'popup';
+    const returnUrl = sanitizeBridgeReturnUrl(u.searchParams.get('returnUrl'), targetOrigin);
+    return { targetOrigin, returnUrl, mode };
+  } catch {
+    return null;
+  }
+}
+
+function deliverBridgeSuccess(res, { targetOrigin, returnUrl, mode, accessToken, expiresIn, tokenType, refreshToken }) {
+  const blob = refreshToken ? sealMobileRefresh(refreshToken) : '';
+  if (mode === 'redirect' && returnUrl && blob) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.redirect(`${returnUrl}#waymark_blob=${encodeURIComponent(blob)}`);
+  }
+  return sendBridgeHtml(
+    res,
+    targetOrigin,
+    {
+      type: 'waymark_auth_token',
+      access_token: accessToken,
+      expires_in: expiresIn || 3600,
+      token_type: tokenType || 'Bearer',
+      blob,
+    },
+    returnUrl
   );
 }
 
@@ -335,10 +386,14 @@ function setupAuth(app) {
     const { code, state, error } = req.query;
     const bridgePrefix = bp + '/auth/bridge';
     const returnTo = sanitizeReturnTo(req.cookies.oauth_return_to);
+    const bridgeMeta = parseBridgeReturnTo(returnTo, bridgePrefix);
     res.clearCookie('oauth_return_to', { path: bp + '/' });
 
     if (error) {
       console.error('OAuth error:', error);
+      if (bridgeMeta && bridgeMeta.mode === 'redirect' && bridgeMeta.returnUrl) {
+        return res.redirect(`${bridgeMeta.returnUrl}#waymark_auth_error`);
+      }
       if (returnTo && !returnTo.startsWith(bridgePrefix)) {
         return res.redirect(returnTo + '#waymark_auth_error');
       }
@@ -382,6 +437,9 @@ function setupAuth(app) {
         if (isAndroidFlow) {
           return res.redirect(androidApp === 'blink' ? 'blinktheend://auth_error' : 'com.waymark.app://auth_error');
         }
+        if (bridgeMeta && bridgeMeta.mode === 'redirect' && bridgeMeta.returnUrl) {
+          return res.redirect(`${bridgeMeta.returnUrl}#waymark_auth_error`);
+        }
         if (returnTo && !returnTo.startsWith(bridgePrefix)) {
           return res.redirect(returnTo + '#waymark_auth_error');
         }
@@ -402,6 +460,18 @@ function setupAuth(app) {
 
       if (tokens.refresh_token) {
         res.cookie('waymark_refresh', tokens.refresh_token, REFRESH_COOKIE_OPTS);
+      }
+
+      if (bridgeMeta && tokens.access_token) {
+        return deliverBridgeSuccess(res, {
+          targetOrigin: bridgeMeta.targetOrigin,
+          returnUrl: bridgeMeta.returnUrl,
+          mode: bridgeMeta.mode,
+          accessToken: tokens.access_token,
+          expiresIn: tokens.expires_in,
+          tokenType: tokens.token_type,
+          refreshToken: tokens.refresh_token,
+        });
       }
 
       // On login, pre-warm the user's pinned ref so it is ready to serve
@@ -451,11 +521,22 @@ function setupAuth(app) {
       return res.status(403).type('text/plain').send('Origin not allowed for Waymark auth bridge.');
     }
     res.setHeader('Cache-Control', 'no-store');
+    const mode = req.query.mode === 'redirect' ? 'redirect' : 'popup';
+    const returnUrl = sanitizeBridgeReturnUrl(req.query.returnUrl, targetOrigin);
     const tried = req.query.tried === '1';
     const reauth = req.query.reauth === '1';
     const loginBack = () => {
-      const bridgeReturn = `${bp}/auth/bridge?origin=${encodeURIComponent(targetOrigin)}&tried=1`;
+      const q = new URLSearchParams({ origin: targetOrigin, tried: '1' });
+      if (returnUrl) q.set('returnUrl', returnUrl);
+      if (mode === 'redirect') q.set('mode', 'redirect');
+      const bridgeReturn = `${bp}/auth/bridge?${q.toString()}`;
       return res.redirect(`${bp}/auth/login?returnTo=${encodeURIComponent(bridgeReturn)}`);
+    };
+    const deliverError = (msg) => {
+      if (mode === 'redirect' && returnUrl) {
+        return res.redirect(`${returnUrl}#waymark_auth_error`);
+      }
+      return sendBridgeHtml(res, targetOrigin, { type: 'waymark_auth_error', error: msg }, returnUrl);
     };
 
     if (config.WAYMARK_LOCAL) {
@@ -463,16 +544,16 @@ function setupAuth(app) {
         return loginBack();
       }
       if (!req.cookies.waymark_refresh) {
-        return sendBridgeHtml(res, targetOrigin, {
-          type: 'waymark_auth_error',
-          error: 'Sign-in cancelled or cookies blocked',
-        });
+        return deliverError('Sign-in cancelled or cookies blocked');
       }
-      return sendBridgeHtml(res, targetOrigin, {
-        type: 'waymark_auth_token',
-        access_token: 'mock-access-token-' + Date.now(),
-        expires_in: 3600,
-        token_type: 'Bearer',
+      return deliverBridgeSuccess(res, {
+        targetOrigin,
+        returnUrl,
+        mode,
+        accessToken: 'mock-access-token-' + Date.now(),
+        expiresIn: 3600,
+        tokenType: 'Bearer',
+        refreshToken: req.cookies.waymark_refresh,
       });
     }
 
@@ -481,10 +562,7 @@ function setupAuth(app) {
       return loginBack();
     }
     if (!refreshToken) {
-      return sendBridgeHtml(res, targetOrigin, {
-        type: 'waymark_auth_error',
-        error: 'Sign-in cancelled or cookies blocked',
-      });
+      return deliverError('Sign-in cancelled or cookies blocked');
     }
 
     try {
@@ -492,26 +570,23 @@ function setupAuth(app) {
       if (tokens.error) {
         res.clearCookie('waymark_refresh', { path: bp + '/auth' });
         if (!tried) return loginBack();
-        return sendBridgeHtml(res, targetOrigin, {
-          type: 'waymark_auth_error',
-          error: tokens.error_description || tokens.error,
-        });
+        return deliverError(tokens.error_description || tokens.error);
       }
       if (tokens.refresh_token) {
         res.cookie('waymark_refresh', tokens.refresh_token, REFRESH_COOKIE_OPTS);
       }
-      return sendBridgeHtml(res, targetOrigin, {
-        type: 'waymark_auth_token',
-        access_token: tokens.access_token,
-        expires_in: tokens.expires_in || 3600,
-        token_type: tokens.token_type || 'Bearer',
+      return deliverBridgeSuccess(res, {
+        targetOrigin,
+        returnUrl,
+        mode,
+        accessToken: tokens.access_token,
+        expiresIn: tokens.expires_in,
+        tokenType: tokens.token_type,
+        refreshToken: tokens.refresh_token || refreshToken,
       });
     } catch (err) {
       console.error('Auth bridge exception:', err);
-      return sendBridgeHtml(res, targetOrigin, {
-        type: 'waymark_auth_error',
-        error: 'Token refresh failed',
-      });
+      return deliverError('Token refresh failed');
     }
   });
 
@@ -705,7 +780,9 @@ function setupAuth(app) {
 }
 
 setupAuth.sanitizeReturnTo = sanitizeReturnTo;
+setupAuth.sanitizeBridgeReturnUrl = sanitizeBridgeReturnUrl;
 setupAuth.isAllowedBridgeOrigin = isAllowedBridgeOrigin;
 setupAuth.sealMobileRefresh = sealMobileRefresh;
 setupAuth.unsealMobileRefresh = unsealMobileRefresh;
+setupAuth.REFRESH_COOKIE_OPTS = REFRESH_COOKIE_OPTS;
 module.exports = setupAuth;

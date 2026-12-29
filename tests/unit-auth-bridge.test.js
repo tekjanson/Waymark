@@ -130,3 +130,57 @@ test('GET /waymark/auth/login?app=blink redirects to blinktheend:// and mobile-r
     server.close();
   }
 });
+
+test('REFRESH_COOKIE_OPTS uses SameSite=Lax even in production and bridge mode=redirect delivers sealed blob with CORS', async () => {
+  assert.equal(setupAuth.REFRESH_COOKIE_OPTS.sameSite, 'lax');
+  assert.equal(setupAuth.REFRESH_COOKIE_OPTS.httpOnly, true);
+
+  // Verify production mode module load also sets sameSite='lax' & secure=true
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  const authPath = require.resolve('../server/auth');
+  const cfgPath = require.resolve('../server/config');
+  const savedAuth = require.cache[authPath];
+  const savedCfg = require.cache[cfgPath];
+  delete require.cache[authPath];
+  delete require.cache[cfgPath];
+  const prodAuth = require('../server/auth');
+  assert.equal(prodAuth.REFRESH_COOKIE_OPTS.sameSite, 'lax');
+  assert.equal(prodAuth.REFRESH_COOKIE_OPTS.secure, true);
+  require.cache[authPath] = savedAuth;
+  require.cache[cfgPath] = savedCfg;
+  process.env.NODE_ENV = prevEnv;
+
+  const { server, base } = await startTestApp();
+  try {
+    const origin = 'http://pocket-cloud.local:8080';
+    const retUrl = 'http://pocket-cloud.local:8080/blink-breaker/';
+    const r1 = await fetch(
+      `${base}/waymark/auth/bridge?origin=${encodeURIComponent(origin)}&returnUrl=${encodeURIComponent(retUrl)}&mode=redirect`,
+      { redirect: 'manual' }
+    );
+    assert.equal(r1.status, 302);
+    const loc1 = r1.headers.get('location') || '';
+    assert.match(loc1, /^\/waymark\/auth\/login\?returnTo=/);
+    assert.ok(decodeURIComponent(loc1).includes('mode=redirect'));
+
+    const r2 = await fetch(
+      `${base}/waymark/auth/bridge?origin=${encodeURIComponent(origin)}&returnUrl=${encodeURIComponent(retUrl)}&mode=redirect`,
+      { redirect: 'manual', headers: { Cookie: 'waymark_refresh=mock-refresh-token' } }
+    );
+    assert.equal(r2.status, 302);
+    const loc2 = r2.headers.get('location') || '';
+    assert.ok(loc2.startsWith(`${retUrl}#waymark_blob=`));
+    const blob = decodeURIComponent(loc2.split('#waymark_blob=')[1]);
+
+    const rCors = await fetch(`${base}/waymark/auth/mobile-refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify({ blob }),
+    });
+    assert.equal(rCors.status, 200);
+    assert.equal(rCors.headers.get('access-control-allow-origin'), origin);
+  } finally {
+    server.close();
+  }
+});

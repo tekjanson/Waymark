@@ -573,23 +573,35 @@ function textareaCell(tag, attrs, text, rowIdx, colIdx, opts = {}) {
 /* ---------- Date-picker editable cell ---------- */
 
 const _ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const _SHEETS_SERIAL = /^\d{5}(?:\.\d+)?$/;
 
 /**
- * Format a stored date value for display. ISO dates (YYYY-MM-DD) render as a
- * friendly "Mon D, YYYY"; any other free-form text (e.g. "2 weeks before") is
- * shown verbatim so existing sheets are never mangled.
- * @param {string} v
+ * Format a stored date value for display. ISO dates (YYYY-MM-DD) and Google
+ * Sheets numeric serial dates (e.g. "46370") render as a friendly
+ * "Mon D, YYYY"; any other free-form text (e.g. "2 weeks before") is shown
+ * verbatim so existing sheets are never mangled.
+ * @param {string|number} v
  * @returns {string}
  */
 function formatDateDisplay(v) {
-  if (!v) return '—';
-  if (_ISO_DATE.test(v)) {
-    const d = new Date(`${v}T00:00:00`);
+  const str = v === undefined || v === null ? '' : String(v).trim();
+  if (!str) return '—';
+  if (_ISO_DATE.test(str)) {
+    const d = new Date(`${str}T00:00:00Z`);
     if (!isNaN(d.getTime())) {
-      return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+      return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
     }
   }
-  return v;
+  if (_SHEETS_SERIAL.test(str)) {
+    const serial = Number(str);
+    if (serial >= 25569 && serial <= 73050) {
+      const d = new Date(Math.round((serial - 25569) * 86400) * 1000);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+      }
+    }
+  }
+  return str;
 }
 
 /**
@@ -1898,6 +1910,7 @@ export {
   exportDocAsHtmlPublic,
   extractDriveFileId,
   fmtCurrency,
+  formatDateDisplay,
   generateAudio,
   generateImage,
   generateText,

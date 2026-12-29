@@ -137,7 +137,7 @@ Write to `generated/qa-verdicts/row-{ROW}-verdict.md`:
 ### 4.2 Post Verdict to Workboard
 
 ```bash
-GOOGLE_APPLICATION_CREDENTIALS=/home/tekjanson/.config/gcloud/waymark-service-account-key.json \
+GOOGLE_APPLICATION_CREDENTIALS=~/.config/gcloud/waymark-service-account-key.json \
   node scripts/update-workboard.js note {ROW} "QA VERDICT: {✅/⚠️/❌} {PASS/MIXED/FAIL} | E2E: {passed}/{total} | Code: {OK/issues} | {one-line summary}" --agent waymark-manual-qa
 ```
 

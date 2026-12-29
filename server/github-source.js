@@ -22,6 +22,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { execSync, exec } = require('child_process');
 
 const REPO_DIR = path.join(__dirname, '.git-repo');
@@ -263,6 +264,61 @@ function extractPublicDir(ref) {
   return outDir;
 }
 
+const MAX_GZIP_CACHE_ENTRIES = 300;
+const MIN_GZIP_BYTES = 256;
+const MAX_GZIP_BYTES = 2 * 1024 * 1024;
+const COMPRESSIBLE_EXTS = new Set(['.js', '.mjs', '.css', '.json', '.svg', '.html']);
+
+function isCompressible(filePath) {
+  return COMPRESSIBLE_EXTS.has(path.extname(filePath).toLowerCase());
+}
+
+/**
+ * Inline safe relative @import url('...') statements inside css/style.css.
+ * Leaves any missing, external, or traversal import untouched.
+ */
+function buildInlinedStyleCss(publicDir) {
+  const cssDir = path.join(publicDir, 'css');
+  const stylePath = path.join(cssDir, 'style.css');
+  let css;
+  try {
+    css = fs.readFileSync(stylePath, 'utf-8');
+  } catch {
+    return null;
+  }
+  const importRe = /@import\s+url\(\s*(['"]?)([^'")]+)\1\s*\)\s*;/g;
+  const inlined = css.replace(importRe, (match, _quote, relUrl) => {
+    const trimmed = String(relUrl || '').trim();
+    if (!trimmed || trimmed.includes('..') || trimmed.includes('\0')) return match;
+    if (/^(https?:|data:|\/)/i.test(trimmed)) return match;
+    const targetPath = path.resolve(cssDir, trimmed);
+    if (!targetPath.startsWith(cssDir + path.sep)) return match;
+    try {
+      const content = fs.readFileSync(targetPath, 'utf-8');
+      return `/* inlined: ${trimmed} */\n${content}\n`;
+    } catch {
+      return match;
+    }
+  });
+  const raw = Buffer.from(inlined, 'utf-8');
+  const gzip = zlib.gzipSync(raw, { level: 5 });
+  return { raw, gzip };
+}
+
+function acceptsGzip(req) {
+  const ae = String(req.headers['accept-encoding'] || '').toLowerCase();
+  return /\bgzip\b/.test(ae);
+}
+
+function etagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const norm = (s) => s.trim().replace(/^W\//i, '');
+  const target = norm(etag);
+  return String(ifNoneMatch)
+    .split(',')
+    .some((part) => part.trim() === '*' || norm(part) === target);
+}
+
 /* ---------- Main export ---------- */
 
 /**
@@ -287,13 +343,32 @@ function createGitHubSource(opts) {
    */
   const refState = new Map();
 
+  /**
+   * Per-ref in-memory asset cache (inlined style.css + bounded gzipped buffers).
+   * Key: ref string  Value: { sha: string|null, inlinedStyle: {raw,gzip}|null, gzipped: Map<string,{etag,rawLen,gzip}> }
+   */
+  const refAssetsCache = new Map();
+
   /** Update the refState entry after extractPublicDir succeeds. */
   function updateRefState(theRef, dir) {
     let sha = null;
     try {
       sha = fs.readFileSync(path.join(dir, '.git-sha'), 'utf-8').trim();
     } catch { /* no marker */ }
+    const prev = refState.get(theRef);
     refState.set(theRef, { publicDir: dir, contentSha: sha });
+    if (!prev || prev.contentSha !== sha || prev.publicDir !== dir) {
+      refAssetsCache.delete(theRef);
+    }
+  }
+
+  function getRefAssets(theRef, sha) {
+    let entry = refAssetsCache.get(theRef);
+    if (!entry || entry.sha !== sha) {
+      entry = { sha, inlinedStyle: null, gzipped: new Map() };
+      refAssetsCache.set(theRef, entry);
+    }
+    return entry;
   }
 
   // Clone the repo (synchronous on first boot, fast on subsequent boots)
@@ -330,6 +405,14 @@ function createGitHubSource(opts) {
     if (filePath.startsWith('/')) filePath = filePath.slice(1);
     if (!filePath) filePath = 'index.html';
 
+    // Support content-addressed /v/<sha>/... asset prefix for immutable caching
+    let versionHex = null;
+    const vMatch = filePath.match(/^v\/([a-fA-F0-9]{7,40})\/(.+)$/);
+    if (vMatch) {
+      versionHex = vMatch[1].toLowerCase();
+      filePath = vMatch[2];
+    }
+
     // Security: no path traversal
     if (filePath.includes('..') || filePath.includes('\0')) {
       return res.status(400).end();
@@ -354,32 +437,105 @@ function createGitHubSource(opts) {
     res.setHeader('X-GitHub-Ref', requestRef);
     res.setHeader('X-Served-From', 'github-source');
 
-    // Cache headers depend on whether the user is on the default ref.
-    //
-    // DEFAULT REF (main): every user gets identical files for the same URL.
-    // Omitting Vary: Cookie lets Cloudflare cache assets per-URL.  Combined
-    // with ETag-based revalidation, Cloudflare answers 304s itself without
-    // forwarding to Node — eliminating the CPU spike on spam-refresh.
-    //
-    // PREVIEW REF (non-default branch): the same URL can return different
-    // content per user (their branch checkout).  Vary: Cookie is required for
-    // correctness; private cache prevents CDN caching of per-user content.
+    // Cache headers depend on whether the user is on the default ref and
+    // whether the request uses a matching content-addressed /v/<sha>/ prefix.
+    const activeRefKey = refState.has(requestRef) ? requestRef : defaultRef;
     const isPreviewRef = requestRef !== defaultRef;
+    const isVersionedMatch = Boolean(
+      versionHex
+      && !isPreviewRef
+      && state.contentSha
+      && state.contentSha.toLowerCase().startsWith(versionHex)
+    );
+    const isHtml = filePath.endsWith('.html');
+    const isCode = filePath.endsWith('.css') || filePath.endsWith('.js') || filePath.endsWith('.mjs');
 
     if (isPreviewRef) {
-      res.setHeader('Vary', 'Cookie');
+      res.setHeader('Vary', 'Cookie, Accept-Encoding');
       res.setHeader('Cache-Control', 'private, no-cache');
-    } else if (filePath.endsWith('.html')) {
-      // HTML: injected runtime config differs per env — never cache.
-      res.setHeader('Cache-Control', 'no-store');
-    } else if (filePath.endsWith('.css') || filePath.endsWith('.js') || filePath.endsWith('.mjs')) {
-      // JS/CSS on default ref: ETag-based conditional GET.  Include no-store
-      // alongside no-cache, must-revalidate so Cloudflare does not clamp
-      // Browser Cache TTL to 4 hours (max-age=14400) while still letting the
-      // client/origin validate fresh bundles immediately on deploy.
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (isVersionedMatch && !isHtml) {
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (isHtml) {
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (isCode) {
+      // Allow browser + Cloudflare ETag revalidation (no `no-store` bypass).
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=3600');
+    }
+
+    const shaTag = state.contentSha ? state.contentSha.slice(0, 12) : String(Math.floor(fileStat.mtimeMs));
+    const wantGzip = acceptsGzip(req);
+
+    // Inline @import rules in css/style.css into a single cached response
+    if (filePath === 'css/style.css') {
+      const assets = getRefAssets(activeRefKey, state.contentSha);
+      if (!assets.inlinedStyle) {
+        assets.inlinedStyle = buildInlinedStyleCss(state.publicDir);
+      }
+      if (assets.inlinedStyle) {
+        const { raw, gzip } = assets.inlinedStyle;
+        const etag = `W/"${shaTag}-s-${raw.length}"`;
+        res.setHeader('ETag', etag);
+        if (etagMatches(req.headers['if-none-match'], etag)) {
+          return res.status(304).end();
+        }
+        if (req.method === 'HEAD') {
+          if (wantGzip) {
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Content-Length', gzip.length);
+          } else {
+            res.setHeader('Content-Length', raw.length);
+          }
+          return res.end();
+        }
+        if (wantGzip) {
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Content-Length', gzip.length);
+          return res.end(gzip);
+        }
+        res.setHeader('Content-Length', raw.length);
+        return res.end(raw);
+      }
+    }
+
+    // Serve cached gzip for compressible text assets when accepted
+    if (isCompressible(filePath) && fileStat.size >= MIN_GZIP_BYTES && fileStat.size <= MAX_GZIP_BYTES) {
+      const etag = `W/"${shaTag}-${fileStat.size}"`;
+      res.setHeader('ETag', etag);
+      if (etagMatches(req.headers['if-none-match'], etag)) {
+        return res.status(304).end();
+      }
+      if (req.method === 'HEAD') {
+        res.setHeader('Content-Length', fileStat.size);
+        return res.end();
+      }
+      if (wantGzip) {
+        const assets = getRefAssets(activeRefKey, state.contentSha);
+        let cached = assets.gzipped.get(filePath);
+        if (!cached || cached.etag !== etag) {
+          try {
+            const rawBuf = fs.readFileSync(fullPath);
+            const gzBuf = zlib.gzipSync(rawBuf, { level: 5 });
+            if (assets.gzipped.size >= MAX_GZIP_CACHE_ENTRIES) {
+              const firstKey = assets.gzipped.keys().next().value;
+              assets.gzipped.delete(firstKey);
+            }
+            cached = { etag, rawLen: rawBuf.length, gzip: gzBuf };
+            assets.gzipped.set(filePath, cached);
+          } catch {
+            cached = null;
+          }
+        }
+        if (cached) {
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Content-Length', cached.gzip.length);
+          return res.end(cached.gzip);
+        }
+      }
     }
 
     if (req.method === 'HEAD') {
@@ -442,6 +598,7 @@ function createGitHubSource(opts) {
     const refDir = path.join(CHECKOUT_DIR, safeRef);
     fs.rmSync(refDir, { recursive: true, force: true });
     refState.delete(defaultRef); // invalidate HTML cache for this ref
+    refAssetsCache.delete(defaultRef);
     console.info(`[github-source] Purged checkout for ${defaultRef}`);
   }
 

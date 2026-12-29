@@ -5,7 +5,7 @@
    using the Google Docs publish URL in a sandboxed iframe.
    ============================================================ */
 
-import { getRaw, setRaw, el, cell, registerTemplate, delegateEvent, showToast, getUserName, createGoogleDoc, exportDocAsHtml, exportDocAsHtmlPublic, copyToClipboard, extractDriveFileId, loadDriveImage } from './shared.js';
+import { getRaw, setRaw, el, cell, registerTemplate, delegateEvent, showToast, getUserName, createGoogleDoc, exportDocAsHtml, exportDocAsHtmlPublic, copyToClipboard, extractDriveFileId, loadDriveImage, getSheetData, appendSheetRows } from './shared.js';
 
 /* ---------- Helpers ---------- */
 
@@ -349,6 +349,58 @@ export function extractWaymarkLinks(html) {
   return results;
 }
 
+/**
+ * Build the clean SEO canonical URL for a public blog post (no hash fragment).
+ * @param {string} sheetId
+ * @param {string} docId
+ * @returns {string}
+ */
+export function buildCanonicalPostUrl(sheetId, docId) {
+  const base = window.__WAYMARK_BASE || '';
+  return `${window.location.origin}${base}/public/${encodeURIComponent(sheetId)}/post/${encodeURIComponent(docId)}`;
+}
+
+const CLIENT_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'how', 'from', 'that', 'this', 'your', 'into', 'our',
+  'why', 'what', 'when', 'where', 'are', 'was', 'were', 'been', 'have', 'has', 'had',
+  'not', 'but', 'you', 'all', 'can', 'about', 'using', 'via', 'new',
+]);
+
+function clientTitleTokens(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !CLIENT_STOP_WORDS.has(w));
+}
+
+/**
+ * Select up to `limit` related published posts by category, title overlap, and recency.
+ * @param {string} currentDocId
+ * @param {Object} currentPost
+ * @param {Array<Object>} allPosts
+ * @param {number} [limit]
+ * @returns {Array<Object>}
+ */
+export function selectRelatedPostsClient(currentDocId, currentPost, allPosts = [], limit = 3) {
+  const curCat = String(currentPost?.category || '').trim().toLowerCase();
+  const curTokens = new Set(clientTitleTokens(currentPost?.title || ''));
+  return (allPosts || [])
+    .filter((p) => p && p.docId && p.docId !== currentDocId && p.status === 'published')
+    .map((p) => {
+      let score = 0;
+      const pCat = String(p.category || '').trim().toLowerCase();
+      if (curCat && pCat && curCat === pCat) score += 4;
+      for (const t of clientTitleTokens(p.title)) {
+        if (curTokens.has(t)) score += 1;
+      }
+      return { post: p, score, dateKey: String(p.date || '') };
+    })
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : b.dateKey.localeCompare(a.dateKey)))
+    .slice(0, limit)
+    .map((item) => item.post);
+}
+
 /* ---------- Full-page reader ---------- */
 
 let _reader = null;
@@ -356,6 +408,8 @@ let _showCount = 0;     // incremented on showReader/hideReader to cancel stale 
 let _currentSheetId = null;
 let _currentDocId = null;
 let _blogReturnHash = null;
+let _currentBlogPosts = [];
+let _sheetCommentsId = '';
 
 // Reading width + font size presets. Stored as index in localStorage.
 const READING_MODES = [
@@ -407,17 +461,13 @@ function getReader() {
     }, ['↗ Open in Docs']);
 
     const shareBtn = el('button', {
+      type: 'button',
       className: 'blog-reader-share-btn',
-      title: 'Copy shareable link',
+      title: 'Copy canonical link',
       on: {
         async click() {
           if (!_currentSheetId || !_currentDocId) return;
-          // Build the shareable public post URL from the app root — NOT from
-          // window.location.pathname, which already contains the post path when
-          // viewing a permalink and would produce a doubled, broken link.
-          const base = window.__WAYMARK_BASE || '';
-          const shareUrl = window.location.origin + base +
-            '/#/public/' + _currentSheetId + '/post/' + _currentDocId;
+          const shareUrl = buildCanonicalPostUrl(_currentSheetId, _currentDocId);
           const ok = await copyToClipboard(shareUrl);
           showToast(ok ? 'Link copied!' : 'Could not copy link', ok ? 'success' : 'error');
         },
@@ -425,6 +475,7 @@ function getReader() {
     }, ['🔗 Share']);
 
     const backBtn = el('button', {
+      type: 'button',
       className: 'blog-reader-back',
       on: { click: () => hideReader() },
     }, ['← All Posts']);
@@ -432,6 +483,7 @@ function getReader() {
     // Reading width controls
     const widthBtns = READING_MODES.map((mode, idx) =>
       el('button', {
+        type: 'button',
         className: 'blog-width-btn',
         title: mode.hint,
         on: { click: () => applyReadingMode(article, idx, widthBtns) },
@@ -441,7 +493,8 @@ function getReader() {
 
     const nav = el('nav', { className: 'blog-reader-nav' }, [backBtn, navTitle, widthGroup, shareBtn, openLink]);
 
-    const body = el('div', { className: 'blog-reader-body' }, [article, iframe]);
+    const engagement = el('div', { className: 'blog-reader-engagement' });
+    const body = el('div', { className: 'blog-reader-body' }, [article, iframe, engagement]);
     const page = el('div', { className: 'blog-reader-page' }, [nav, body]);
     const overlay = el('div', { className: 'blog-reader-overlay hidden' }, [page]);
 
@@ -450,9 +503,318 @@ function getReader() {
     });
 
     document.body.appendChild(overlay);
-    _reader = { overlay, iframe, article, navTitle, openLink, body, page, widthBtns };
+    _reader = { overlay, iframe, article, engagement, navTitle, openLink, body, page, widthBtns };
   }
   return _reader;
+}
+
+function buildSocialShareBar(sheetId, docId, titleText) {
+  const canonicalUrl = buildCanonicalPostUrl(sheetId, docId);
+  const base = window.__WAYMARK_BASE || '';
+  const rssUrl = `${window.location.origin}${base}/public/${encodeURIComponent(sheetId)}/rss.xml`;
+  const u = encodeURIComponent(canonicalUrl);
+  const t = encodeURIComponent(titleText || 'Waymark Blog');
+  const bskyText = encodeURIComponent(`${titleText || 'Waymark Blog'} — ${canonicalUrl}`);
+
+  const copyBtn = el('button', {
+    type: 'button',
+    className: 'blog-share-chip',
+    on: {
+      async click() {
+        const ok = await copyToClipboard(canonicalUrl);
+        showToast(ok ? 'Canonical link copied!' : 'Could not copy link', ok ? 'success' : 'error');
+      },
+    },
+  }, ['Copy Link']);
+
+  const shareItems = [
+    { label: 'Bluesky', href: `https://bsky.app/intent/compose?text=${bskyText}` },
+    { label: 'X / Twitter', href: `https://twitter.com/intent/tweet?text=${t}&url=${u}` },
+    { label: 'Reddit', href: `https://www.reddit.com/submit?url=${u}&title=${t}` },
+    { label: 'LinkedIn', href: `https://www.linkedin.com/sharing/share-offsite/?url=${u}` },
+    { label: 'Hacker News', href: `https://news.ycombinator.com/submitlink?u=${u}&t=${t}` },
+    { label: 'RSS', href: rssUrl },
+  ];
+
+  return el('nav', { className: 'blog-share-bar', 'aria-label': 'Share this post' }, [
+    el('span', { className: 'blog-share-label' }, ['Share:']),
+    copyBtn,
+    ...shareItems.map((item) =>
+      el('a', {
+        className: 'blog-share-chip',
+        href: item.href,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      }, [item.label])
+    ),
+  ]);
+}
+
+function buildRelatedPostsSection(currentDocId, postData, sheetId) {
+  const related = selectRelatedPostsClient(currentDocId, postData, _currentBlogPosts, 3);
+  if (!related.length) return null;
+
+  const cards = related.map((rp) => {
+    const metaParts = [rp.author, formatPostDate(rp.date)].filter(Boolean).join(' · ');
+    return el('button', {
+      type: 'button',
+      className: 'blog-related-card',
+      on: {
+        click() {
+          showReader(rp.docId, rp.title, metaParts, sheetId, rp);
+        },
+      },
+    }, [
+      rp.category ? el('span', { className: 'blog-category-badge' }, [rp.category]) : null,
+      el('span', { className: 'blog-related-title' }, [rp.title]),
+      metaParts ? el('span', { className: 'blog-related-meta' }, [metaParts]) : null,
+    ].filter(Boolean));
+  });
+
+  return el('section', { className: 'blog-related-posts', 'aria-label': 'Related posts' }, [
+    el('h2', { className: 'blog-section-heading' }, ['Related Posts']),
+    el('div', { className: 'blog-related-grid' }, cards),
+  ]);
+}
+
+function resolveBskyAtUri(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (val.startsWith('at://')) return val;
+  const m = val.match(/bsky\.app\/profile\/([^/]+)\/post\/([a-zA-Z0-9]+)/);
+  if (m) return `at://${m[1]}/app.bsky.feed.post/${m[2]}`;
+  return '';
+}
+
+function buildCommentsSection(sheetId, docId, postData, myCount) {
+  const base = window.__WAYMARK_BASE || '';
+  const isPublic = document.body.classList.contains('waymark-public');
+  const commentsSheetId = postData?.commentsSheet || _sheetCommentsId || '';
+  const bskyUri = resolveBskyAtUri(postData?.blueskyThread || '');
+
+  const section = el('section', { className: 'blog-comments-section', 'aria-label': 'Comments' });
+  const headingRow = el('div', { className: 'blog-comments-header' }, [
+    el('h2', { className: 'blog-section-heading' }, ['Discussion']),
+  ]);
+  const waymarkPane = el('div', { className: 'blog-comments-pane' });
+  const bskyPane = el('div', { className: 'blog-comments-pane hidden' });
+
+  if (bskyUri) {
+    const wmTab = el('button', { type: 'button', className: 'blog-comments-tab blog-comments-tab-active' }, ['Waymark Comments']);
+    const bskyTab = el('button', { type: 'button', className: 'blog-comments-tab' }, ['Bluesky Replies']);
+    wmTab.addEventListener('click', () => {
+      wmTab.classList.add('blog-comments-tab-active');
+      bskyTab.classList.remove('blog-comments-tab-active');
+      waymarkPane.classList.remove('hidden');
+      bskyPane.classList.add('hidden');
+    });
+    bskyTab.addEventListener('click', () => {
+      bskyTab.classList.add('blog-comments-tab-active');
+      wmTab.classList.remove('blog-comments-tab-active');
+      bskyPane.classList.remove('hidden');
+      waymarkPane.classList.add('hidden');
+    });
+    headingRow.appendChild(el('div', { className: 'blog-comments-tabs' }, [wmTab, bskyTab]));
+  }
+
+  section.append(headingRow, waymarkPane);
+  if (bskyUri) section.appendChild(bskyPane);
+
+  const listEl = el('div', { className: 'blog-comments-list' }, [
+    el('p', { className: 'blog-comments-status' }, ['Loading comments…']),
+  ]);
+
+  const nameInput = el('input', {
+    type: 'text',
+    className: 'blog-comment-input',
+    placeholder: 'Your name',
+    'aria-label': 'Comment author name',
+    value: (!isPublic && getUserName()) || '',
+    maxLength: 80,
+    required: true,
+  });
+  const textInput = el('textarea', {
+    className: 'blog-comment-textarea',
+    placeholder: 'Share a thought or question…',
+    'aria-label': 'Comment text',
+    rows: 3,
+    maxLength: 2000,
+    required: true,
+  });
+  const hpInput = el('input', {
+    type: 'text',
+    className: 'blog-comment-honeypot',
+    name: 'website',
+    tabIndex: -1,
+    autocomplete: 'off',
+    'aria-hidden': 'true',
+    'aria-label': 'Leave blank',
+  });
+  const submitBtn = el('button', { type: 'submit', className: 'blog-comment-submit' }, ['Post Comment']);
+  const formStatusEl = el('div', { className: 'blog-comments-status' });
+  const formEl = el('form', { className: 'blog-comment-form' }, [
+    hpInput,
+    nameInput,
+    textInput,
+    el('div', { className: 'blog-comment-actions' }, [submitBtn, formStatusEl]),
+  ]);
+
+  waymarkPane.append(listEl, formEl);
+
+  function renderCommentsList(comments) {
+    listEl.innerHTML = '';
+    if (!comments || comments.length === 0) {
+      listEl.appendChild(el('p', { className: 'blog-comments-empty' }, ['No comments yet. Start the conversation below.']));
+      return;
+    }
+    for (const c of comments) {
+      listEl.appendChild(
+        el('article', { className: 'blog-comment-item' }, [
+          el('div', { className: 'blog-comment-meta' }, [
+            el('strong', { className: 'blog-comment-author' }, [c.author || 'Reader']),
+            c.date ? el('span', { className: 'blog-comment-date' }, [c.date]) : null,
+          ].filter(Boolean)),
+          el('p', { className: 'blog-comment-body' }, [c.comment || '']),
+        ])
+      );
+    }
+  }
+
+  let activeSheetMeta = null;
+
+  async function loadComments() {
+    try {
+      if (!isPublic && commentsSheetId) {
+        const sheetData = await getSheetData(commentsSheetId);
+        if (myCount !== _showCount) return;
+        activeSheetMeta = sheetData;
+        const rows = sheetData?.values || [];
+        const headers = (rows[0] || []).map((h) => String(h || '').trim().toLowerCase());
+        const docCol = headers.findIndex((h) => /^(doc.?id|doc|post.?id|article)$/.test(h));
+        const authorCol = Math.max(0, headers.findIndex((h) => /^(author|name|by|user)$/.test(h)));
+        const commentCol = Math.max(1, headers.findIndex((h) => /^(comment|message|body|text)$/.test(h)));
+        const dateCol = headers.findIndex((h) => /^(date|created|when|timestamp)$/.test(h));
+        const parsed = [];
+        for (const r of rows.slice(1)) {
+          if (docCol >= 0 && String(r[docCol] || '').trim() !== docId) continue;
+          const author = String(r[authorCol] || '').trim();
+          const comment = String(r[commentCol] || '').trim();
+          if (author && comment) {
+            parsed.push({ author, comment, date: dateCol >= 0 ? String(r[dateCol] || '').trim() : '' });
+          }
+        }
+        renderCommentsList(parsed);
+        return;
+      }
+
+      const qs = new URLSearchParams({ sheetId, docId });
+      if (commentsSheetId) qs.set('commentsSheetId', commentsSheetId);
+      const res = await fetch(`${base}/api/public-blog/comments?${qs.toString()}`);
+      if (myCount !== _showCount) return;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        listEl.innerHTML = '';
+        listEl.appendChild(el('p', { className: 'blog-comments-empty' }, ['Comments unavailable right now.']));
+        return;
+      }
+      renderCommentsList(data.comments || []);
+    } catch {
+      if (myCount !== _showCount) return;
+      listEl.innerHTML = '';
+      listEl.appendChild(el('p', { className: 'blog-comments-empty' }, ['Comments unavailable right now.']));
+    }
+  }
+
+  formEl.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const author = nameInput.value.trim();
+    const comment = textInput.value.trim();
+    if (!author || !comment) return;
+    submitBtn.disabled = true;
+    formStatusEl.textContent = 'Posting…';
+    try {
+      if (!isPublic && commentsSheetId && activeSheetMeta) {
+        const today = new Date().toISOString().slice(0, 10);
+        const headers = (activeSheetMeta.values?.[0] || []).map((h) => String(h || '').trim().toLowerCase());
+        const hasDocCol = headers.some((h) => /^(doc.?id|doc|post.?id|article)$/.test(h));
+        const row = hasDocCol ? [docId, author, comment, today, 'Published'] : [author, comment, today];
+        await appendSheetRows(commentsSheetId, activeSheetMeta.sheetTitle || 'Sheet1', [row]);
+        textInput.value = '';
+        formStatusEl.textContent = 'Comment added.';
+        await loadComments();
+        return;
+      }
+
+      const res = await fetch(`${base}/api/public-blog/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sheetId,
+          commentsSheetId,
+          docId,
+          author,
+          comment,
+          website: hpInput.value,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        formStatusEl.textContent = data.error || `Could not post comment (HTTP ${res.status})`;
+        return;
+      }
+      textInput.value = '';
+      formStatusEl.textContent = 'Comment posted.';
+      await loadComments();
+    } catch (err) {
+      formStatusEl.textContent = err.message || 'Could not post comment.';
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  loadComments();
+
+  if (bskyUri) {
+    bskyPane.appendChild(el('p', { className: 'blog-comments-status' }, ['Loading Bluesky replies…']));
+    const bskyPostLink = /^https?:\/\//i.test(postData?.blueskyThread || '')
+      ? postData.blueskyThread
+      : 'https://bsky.app';
+    fetch(`https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(bskyUri)}&depth=2`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (myCount !== _showCount) return;
+        bskyPane.innerHTML = '';
+        const replies = Array.isArray(data?.thread?.replies) ? data.thread.replies : [];
+        if (replies.length === 0) {
+          bskyPane.appendChild(el('p', { className: 'blog-comments-empty' }, ['No Bluesky replies yet.']));
+        } else {
+          for (const r of replies.slice(0, 15)) {
+            const post = r?.post;
+            if (!post?.record?.text) continue;
+            const handle = post.author?.displayName || post.author?.handle || 'Bluesky user';
+            bskyPane.appendChild(
+              el('article', { className: 'blog-comment-item' }, [
+                el('div', { className: 'blog-comment-meta' }, [
+                  el('strong', { className: 'blog-comment-author' }, [handle]),
+                  post.author?.handle ? el('span', { className: 'blog-comment-date' }, [`@${post.author.handle}`]) : null,
+                ].filter(Boolean)),
+                el('p', { className: 'blog-comment-body' }, [post.record.text]),
+              ])
+            );
+          }
+        }
+        bskyPane.appendChild(
+          el('a', { className: 'blog-share-chip', href: bskyPostLink, target: '_blank', rel: 'noopener noreferrer' }, ['Reply on Bluesky ↗'])
+        );
+      })
+      .catch(() => {
+        if (myCount !== _showCount) return;
+        bskyPane.innerHTML = '';
+        bskyPane.appendChild(el('p', { className: 'blog-comments-empty' }, ['Could not load Bluesky replies right now.']));
+      });
+  }
+
+  return section;
 }
 
 async function showReader(docId, titleText, metaText, sheetId, postData) {
@@ -509,12 +871,14 @@ async function showReader(docId, titleText, metaText, sheetId, postData) {
 
   r.overlay.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
+  if (r.body) r.body.scrollTop = 0;
 
-  // Reset article + iframe state
+  // Reset article + iframe + engagement state
   r.article.innerHTML = '';
   r.iframe.src = '';
   r.iframe.removeAttribute('srcdoc');
   r.iframe.classList.add('hidden');
+  if (r.engagement) r.engagement.innerHTML = '';
   r.page.classList.add('blog-reader-loading');
 
   try {
@@ -554,7 +918,16 @@ async function showReader(docId, titleText, metaText, sheetId, postData) {
     r.iframe.src = docEmbedUrl(docId);
     r.iframe.classList.remove('hidden');
   } finally {
-    if (myCount === _showCount) r.page.classList.remove('blog-reader-loading');
+    if (myCount === _showCount) {
+      r.page.classList.remove('blog-reader-loading');
+      if (r.engagement && _currentSheetId && docId) {
+        r.engagement.innerHTML = '';
+        r.engagement.appendChild(buildSocialShareBar(_currentSheetId, docId, titleText));
+        const relatedSec = buildRelatedPostsSection(docId, postData || {}, _currentSheetId);
+        if (relatedSec) r.engagement.appendChild(relatedSec);
+        r.engagement.appendChild(buildCommentsSection(_currentSheetId, docId, postData || {}, myCount));
+      }
+    }
   }
 }
 
@@ -563,6 +936,7 @@ function hideReader() {
   _showCount++; // cancel any in-flight export
   _reader.overlay.classList.add('hidden');
   _reader.article.innerHTML = '';
+  if (_reader.engagement) _reader.engagement.innerHTML = '';
   _reader.iframe.src = '';
   _reader.iframe.classList.add('hidden');
   document.body.style.overflow = '';
@@ -608,25 +982,29 @@ const definition = {
 
   columns(lower) {
     const cols = {
-      title:     -1,
-      doc:       -1,
-      date:      -1,
-      author:    -1,
-      authorUrl: -1,
-      category:  -1,
-      status:    -1,
-      photo:     -1,
-      summary:   -1,
+      title:         -1,
+      doc:           -1,
+      date:          -1,
+      author:        -1,
+      authorUrl:     -1,
+      category:      -1,
+      status:        -1,
+      photo:         -1,
+      summary:       -1,
+      commentsSheet: -1,
+      blueskyThread: -1,
     };
-    cols.title     = lower.findIndex(h => /^(title|headline|post|article)$/.test(h));
-    cols.doc       = lower.findIndex(h => /^(doc|document|google.?doc|article.?url|post.?url|doc.?link)$/.test(h));
-    cols.date      = lower.findIndex(h => /^(date|published.?on|posted|when|timestamp)$/.test(h));
-    cols.author    = lower.findIndex(h => /^(author|writer|by|from|creator|name)$/.test(h));
-    cols.authorUrl = lower.findIndex(h => /^(author.?url|author.?link|profile.?url|writer.?url)$/.test(h));
-    cols.category  = lower.findIndex(h => /^(category|tag|topic|section|type)$/.test(h));
-    cols.status    = lower.findIndex(h => /^(status|state|visibility|published)$/.test(h));
-    cols.photo     = lower.findIndex(h => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
-    cols.summary   = lower.findIndex(h => /^(summary|excerpt|description|subtitle|dek)$/.test(h));
+    cols.title         = lower.findIndex(h => /^(title|headline|post|article)$/.test(h));
+    cols.doc           = lower.findIndex(h => /^(doc|document|google.?doc|article.?url|post.?url|doc.?link)$/.test(h));
+    cols.date          = lower.findIndex(h => /^(date|published.?on|posted|when|timestamp)$/.test(h));
+    cols.author        = lower.findIndex(h => /^(author|writer|by|from|creator|name)$/.test(h));
+    cols.authorUrl     = lower.findIndex(h => /^(author.?url|author.?link|profile.?url|writer.?url)$/.test(h));
+    cols.category      = lower.findIndex(h => /^(category|tag|topic|section|type)$/.test(h));
+    cols.status        = lower.findIndex(h => /^(status|state|visibility|published)$/.test(h));
+    cols.photo         = lower.findIndex(h => /^(photo|image|cover|hero|thumbnail|img|picture)$/.test(h));
+    cols.summary       = lower.findIndex(h => /^(summary|excerpt|description|subtitle|dek)$/.test(h));
+    cols.commentsSheet = lower.findIndex(h => /^(comments?.?sheet|comments?.?id|comments?.?url)$/.test(h));
+    cols.blueskyThread = lower.findIndex(h => /^(bluesky.?thread|bluesky|bsky.?thread|bsky|at.?uri)$/.test(h));
     return cols;
   },
 
@@ -773,19 +1151,41 @@ const definition = {
 
     /* ---- Card grid ---- */
     const grid = el('div', { className: 'blog-grid' });
+    _currentBlogPosts = [];
+    _sheetCommentsId = '';
 
     rows.forEach((row, i) => {
-      const title     = cell(row, cols.title)    || '(Untitled)';
-      const docRaw    = cell(row, cols.doc);
-      const date      = cell(row, cols.date);
-      const author    = cell(row, cols.author);
-      const authorUrl = cell(row, cols.authorUrl);
-      const category  = cell(row, cols.category);
-      const status    = blogStatus(cell(row, cols.status));
-      const photo     = cell(row, cols.photo);
-      const summary   = cell(row, cols.summary);
-      const photoSrc  = normalizeBlogPhotoUrl(photo);
-      const docId    = extractDocId(docRaw);
+      const title         = cell(row, cols.title)    || '(Untitled)';
+      const docRaw        = cell(row, cols.doc);
+      const date          = cell(row, cols.date);
+      const author        = cell(row, cols.author);
+      const authorUrl     = cell(row, cols.authorUrl);
+      const category      = cell(row, cols.category);
+      const status        = blogStatus(cell(row, cols.status));
+      const photo         = cell(row, cols.photo);
+      const summary       = cell(row, cols.summary);
+      const commentsRaw   = cols.commentsSheet >= 0 ? cell(row, cols.commentsSheet) : '';
+      const commentsSheet = extractDocId(commentsRaw) || commentsRaw;
+      const blueskyThread = cols.blueskyThread >= 0 ? cell(row, cols.blueskyThread) : '';
+      const photoSrc      = normalizeBlogPhotoUrl(photo);
+      const docId         = extractDocId(docRaw);
+
+      if (commentsSheet && !_sheetCommentsId) _sheetCommentsId = commentsSheet;
+      if (docId) {
+        _currentBlogPosts.push({
+          docId,
+          title,
+          date,
+          author,
+          authorUrl,
+          category,
+          status,
+          photo: photoSrc,
+          summary,
+          commentsSheet,
+          blueskyThread,
+        });
+      }
 
       const photoEl = photoSrc
         ? el('img', { className: 'blog-card-photo', src: photoSrc, alt: title, loading: 'lazy' })
@@ -810,7 +1210,7 @@ const definition = {
           click() {
             if (!docId) return;
             const metaParts = [author, formatPostDate(date)].filter(Boolean);
-            showReader(docId, title, metaParts.join(' · '), sheetIdFromHash, { date, author, authorUrl, category, photo: photoSrc, summary });
+            showReader(docId, title, metaParts.join(' · '), sheetIdFromHash, { date, author, authorUrl, category, photo: photoSrc, summary, commentsSheet, blueskyThread });
           },
         },
       }, [
@@ -858,16 +1258,19 @@ const definition = {
       const pendingDocId = postMatch[1];
       const matchRow = rows.find(r => extractDocId(cell(r, cols.doc)) === pendingDocId);
       if (matchRow) {
-        const pTitle     = cell(matchRow, cols.title)  || '(Untitled)';
-        const pAuthor    = cell(matchRow, cols.author);
-        const pAuthorUrl = cell(matchRow, cols.authorUrl);
-        const pDate      = cell(matchRow, cols.date);
-        const pPhoto     = normalizeBlogPhotoUrl(cell(matchRow, cols.photo));
-        const pCategory  = cell(matchRow, cols.category);
-        const pSummary   = cell(matchRow, cols.summary);
-        const pMeta      = [pAuthor, formatPostDate(pDate)].filter(Boolean).join(' · ');
+        const pTitle         = cell(matchRow, cols.title)  || '(Untitled)';
+        const pAuthor        = cell(matchRow, cols.author);
+        const pAuthorUrl     = cell(matchRow, cols.authorUrl);
+        const pDate          = cell(matchRow, cols.date);
+        const pPhoto         = normalizeBlogPhotoUrl(cell(matchRow, cols.photo));
+        const pCategory      = cell(matchRow, cols.category);
+        const pSummary       = cell(matchRow, cols.summary);
+        const pCommentsRaw   = cols.commentsSheet >= 0 ? cell(matchRow, cols.commentsSheet) : '';
+        const pCommentsSheet = extractDocId(pCommentsRaw) || pCommentsRaw;
+        const pBlueskyThread = cols.blueskyThread >= 0 ? cell(matchRow, cols.blueskyThread) : '';
+        const pMeta          = [pAuthor, formatPostDate(pDate)].filter(Boolean).join(' · ');
         Promise.resolve().then(() => showReader(pendingDocId, pTitle, pMeta, sheetIdFromHash, {
-          date: pDate, author: pAuthor, authorUrl: pAuthorUrl, category: pCategory, photo: pPhoto, summary: pSummary,
+          date: pDate, author: pAuthor, authorUrl: pAuthorUrl, category: pCategory, photo: pPhoto, summary: pSummary, commentsSheet: pCommentsSheet, blueskyThread: pBlueskyThread,
         }));
       } else {
         Promise.resolve().then(() => showReader(pendingDocId, '', '', sheetIdFromHash, {}));

@@ -3,7 +3,7 @@
    track what resonates, find your voice, grow your audience
    ============================================================ */
 
-import { el, cell, editableCell, emitEdit, registerTemplate, delegateEvent, cycleStatus, buildDirSyncBtn, generateText, showToast, copyToClipboard } from './shared.js';
+import { el, cell, editableCell, emitEdit, registerTemplate, delegateEvent, cycleStatus, buildDirSyncBtn, generateText, showToast, copyToClipboard, formatDateDisplay } from './shared.js';
 
 /* ---------- Helpers ---------- */
 
@@ -28,16 +28,17 @@ function engRate(likes, shares, comments, views) {
 
 /** Platform emoji + color mapping */
 const PLATFORM_META = {
-  twitter:  { emoji: '𝕏', color: '#000000', bg: '#f0f0f0', label: 'X / Twitter' },
-  reddit:   { emoji: '🤖', color: '#ff4500', bg: '#fff4f0', label: 'Reddit' },
-  linkedin: { emoji: '💼', color: '#0a66c2', bg: '#eef3ff', label: 'LinkedIn' },
-  youtube:  { emoji: '▶️', color: '#ff0000', bg: '#fff0f0', label: 'YouTube' },
-  tiktok:   { emoji: '🎵', color: '#010101', bg: '#f0f0f0', label: 'TikTok / Reels' },
-  blog:     { emoji: '✍️', color: '#059669', bg: '#f0fdf4', label: 'Blog' },
-  hn:       { emoji: '🟧', color: '#ff6600', bg: '#fff8f0', label: 'Hacker News' },
-  ph:       { emoji: '🚀', color: '#da552f', bg: '#fdf3f0', label: 'Product Hunt' },
-  email:    { emoji: '📧', color: '#7c3aed', bg: '#f5f3ff', label: 'Email' },
-  other:    { emoji: '🌐', color: '#64748b', bg: '#f1f5f9', label: 'Other' },
+  twitter:   { emoji: '𝕏', label: 'X / Twitter' },
+  reddit:    { emoji: '🤖', label: 'Reddit' },
+  linkedin:  { emoji: '💼', label: 'LinkedIn' },
+  yt_shorts: { emoji: '🎬', label: 'YT Shorts' },
+  youtube:   { emoji: '▶️', label: 'YouTube' },
+  tiktok:    { emoji: '🎵', label: 'TikTok / Reels' },
+  blog:      { emoji: '✍️', label: 'Blog' },
+  hn:        { emoji: '🟧', label: 'Hacker News' },
+  ph:        { emoji: '🚀', label: 'Product Hunt' },
+  email:     { emoji: '📧', label: 'Email' },
+  other:     { emoji: '🌐', label: 'Other' },
 };
 
 /** Match platform string to key */
@@ -46,6 +47,7 @@ function platformKey(raw) {
   if (/twitter|tweet|x\.com/.test(v)) return 'twitter';
   if (/reddit/.test(v)) return 'reddit';
   if (/linkedin/.test(v)) return 'linkedin';
+  if (/youtube.*shorts|yt.*shorts/.test(v)) return 'yt_shorts';
   if (/youtube|yt/.test(v)) return 'youtube';
   if (/tiktok|reels|shorts/.test(v)) return 'tiktok';
   if (/blog|post|article|medium|substack|dev\.to/.test(v)) return 'blog';
@@ -74,6 +76,7 @@ const PLATFORM_GUIDANCE = {
   reddit: { limit: 'Title + body', style: 'Authentic, helpful. Lead with value. No self-promo feel.' },
   linkedin: { limit: '~1300 characters', style: 'Story-driven, professional but human. Use line breaks. Hook in the first line.' },
   youtube: { limit: 'Title + script', style: 'Write a video script with HOOK (first 3 seconds), BODY (main content), and CTA (what to do next). Include a searchable title on the first line. Keep it conversational — written for speaking out loud, not reading.' },
+  yt_shorts: { limit: '45-60s Shorts script', style: 'Write a 9:16 YouTube Shorts script with an immediate 2-second hook, fast visual beats, and a crisp closing CTA.' },
   tiktok: { limit: '15-60 second script', style: 'Write a short-form video script. Open with an irresistible hook in the first 2 seconds. Keep it fast-paced, direct-to-camera, and punchy. No filler. Every line earns the next second of attention.' },
   blog: { limit: 'No hard limit', style: 'Informative, scannable. Use headers and short paragraphs.' },
   hn: { limit: 'Title only for Show HN', style: 'Technical, concise. Show HN: prefix for launches.' },
@@ -129,23 +132,25 @@ function _showMetricsModal(sheetId) {
       configArea,
       el('div', { className: 'marketing-metrics-platforms' }, [
         el('div', { className: 'marketing-metrics-platforms-title' }, ['Supported Platforms']),
-        el('table', { className: 'marketing-metrics-platform-table' }, [
-          el('thead', {}, [
-            el('tr', {}, [
-              el('th', {}, ['Platform']),
-              el('th', {}, ['What\'s synced']),
-              el('th', {}, ['API key required?']),
+        el('div', { className: 'marketing-metrics-table-wrap' }, [
+          el('table', { className: 'marketing-metrics-platform-table' }, [
+            el('thead', {}, [
+              el('tr', {}, [
+                el('th', {}, ['Platform']),
+                el('th', {}, ['What\'s synced']),
+                el('th', {}, ['API key required?']),
+              ]),
             ]),
-          ]),
-          el('tbody', {}, [
-            el('tr', {}, [el('td', {}, ['▶️ YouTube']),  el('td', {}, ['Views, Likes, Comments']),      el('td', {}, ['YouTube Data API v3 key → youtubeApiKey'])]),
-            el('tr', {}, [el('td', {}, ['🟧 Hacker News']), el('td', {}, ['Points (likes), Comments']),  el('td', {}, ['None — free public API'])]),
-            el('tr', {}, [el('td', {}, ['🤖 Reddit']),   el('td', {}, ['Upvotes, Comments']),           el('td', {}, ['None — public JSON API'])]),
-            el('tr', {}, [el('td', {}, ['𝕏 Twitter/X']), el('td', {}, ['Likes, Retweets, Replies, Views']), el('td', {}, ['Twitter API v2 Bearer token → twitterBearerToken'])]),
-            el('tr', {}, [el('td', {}, ['💼 LinkedIn']),  el('td', {}, ['N/A']),                        el('td', {}, ['Not supported (requires user OAuth)'])]),
-            el('tr', {}, [el('td', {}, ['🎵 TikTok']),   el('td', {}, ['N/A']),                        el('td', {}, ['Not supported (requires commercial API access)'])]),
-            el('tr', {}, [el('td', {}, ['✍️ Blog']),      el('td', {}, ['N/A']),                        el('td', {}, ['Not supported (no public API)'])]),
-            el('tr', {}, [el('td', {}, ['🚀 Product Hunt']), el('td', {}, ['N/A']),                    el('td', {}, ['Not supported'])]),
+            el('tbody', {}, [
+              el('tr', {}, [el('td', {}, ['▶️ YouTube']),  el('td', {}, ['Views, Likes, Comments']),      el('td', {}, ['YouTube Data API v3 key → youtubeApiKey'])]),
+              el('tr', {}, [el('td', {}, ['🟧 Hacker News']), el('td', {}, ['Points (likes), Comments']),  el('td', {}, ['None — free public API'])]),
+              el('tr', {}, [el('td', {}, ['🤖 Reddit']),   el('td', {}, ['Upvotes, Comments']),           el('td', {}, ['None — public JSON API'])]),
+              el('tr', {}, [el('td', {}, ['𝕏 Twitter/X']), el('td', {}, ['Likes, Retweets, Replies, Views']), el('td', {}, ['Twitter API v2 Bearer token → twitterBearerToken'])]),
+              el('tr', {}, [el('td', {}, ['💼 LinkedIn']),  el('td', {}, ['N/A']),                        el('td', {}, ['Not supported (requires user OAuth)'])]),
+              el('tr', {}, [el('td', {}, ['🎵 TikTok']),   el('td', {}, ['N/A']),                        el('td', {}, ['Not supported (requires commercial API access)'])]),
+              el('tr', {}, [el('td', {}, ['✍️ Blog']),      el('td', {}, ['N/A']),                        el('td', {}, ['Not supported (no public API)'])]),
+              el('tr', {}, [el('td', {}, ['🚀 Product Hunt']), el('td', {}, ['N/A']),                    el('td', {}, ['Not supported'])]),
+            ]),
           ]),
         ]),
       ]),
@@ -190,6 +195,7 @@ let _writerState = {
   draft: '',
   expanded: true,
   hasDraft: false,
+  stageFilter: 'all',
 };
 
 /**
@@ -333,6 +339,7 @@ function _buildWriter(rows, cols, topPosts, topicStats, template) {
     el('option', { value: 'reddit' }, ['Reddit']),
     el('option', { value: 'linkedin' }, ['LinkedIn']),
     el('option', { value: 'youtube' }, ['YouTube']),
+    el('option', { value: 'yt_shorts' }, ['YouTube Shorts']),
     el('option', { value: 'tiktok' }, ['TikTok / Reels']),
     el('option', { value: 'blog' }, ['Blog']),
     el('option', { value: 'hn' }, ['Hacker News']),
@@ -345,7 +352,7 @@ function _buildWriter(rows, cols, topPosts, topicStats, template) {
   // Idea input — restore saved state
   const ideaInput = el('textarea', {
     className: 'marketing-writer-idea',
-    placeholder: 'What do you want to talk about? (e.g. "How Waymark helps organize messy spreadsheets" or "Announce the new recipe template")',
+    placeholder: 'Drop an idea or ramble (e.g. "Why local AI beats cloud APIs")…',
     rows: 3,
   });
   ideaInput.value = _writerState.idea;
@@ -414,7 +421,7 @@ function _buildWriter(rows, cols, topPosts, topicStats, template) {
 
     try {
       const systemPrompt = _buildWriterPrompt(plat, rows, cols, topPosts, topicStats);
-      const longForm = ['linkedin', 'reddit', 'blog', 'hn', 'youtube', 'tiktok'].includes(plat);
+      const longForm = ['linkedin', 'reddit', 'blog', 'hn', 'youtube', 'yt_shorts', 'tiktok'].includes(plat);
       const result = await generateText(systemPrompt, idea, {
         temperature: 0.8,
         maxTokens: longForm ? 2048 : 1024,
@@ -525,7 +532,7 @@ const definition = {
   addRowFields(cols) {
     return [
       { role: 'post',     label: 'Post',      colIndex: cols.post,     type: 'text', placeholder: 'Write your post content...', required: true },
-      { role: 'platform', label: 'Platform',   colIndex: cols.platform, type: 'select', options: ['Twitter', 'Reddit', 'LinkedIn', 'YouTube', 'TikTok', 'Blog', 'HN', 'Email', 'Other'], defaultValue: 'Twitter' },
+      { role: 'platform', label: 'Platform',   colIndex: cols.platform, type: 'select', options: ['Twitter', 'Reddit', 'LinkedIn', 'YouTube', 'YouTube Shorts', 'TikTok', 'Blog', 'HN', 'Email', 'Other'], defaultValue: 'YouTube' },
       { role: 'status',   label: 'Status',     colIndex: cols.status,   type: 'select', options: STATUSES, defaultValue: 'Idea' },
       { role: 'topic',    label: 'Topic',      colIndex: cols.topic,    type: 'text', placeholder: 'What is this about?' },
       { role: 'link',     label: 'Link',       colIndex: cols.link,     type: 'text', placeholder: 'https://...' },
@@ -648,7 +655,7 @@ const definition = {
             const takeaway = cell(row, cols.takeaway);
             return el('div', { className: 'marketing-top-post' }, [
               el('span', { className: 'marketing-top-rank' }, [`#${rank + 1}`]),
-              el('span', { className: 'marketing-top-platform', style: `color: ${meta.color}` }, [meta.emoji]),
+              el('span', { className: `marketing-top-platform marketing-plat-badge-${plat}` }, [meta.emoji]),
               el('div', { className: 'marketing-top-content' }, [
                 el('div', { className: 'marketing-top-text' }, [truncate(postText, 120)]),
                 el('div', { className: 'marketing-top-stats' }, [
@@ -681,7 +688,7 @@ const definition = {
             const isBest = pk === bestPlat && d.engagement > 0;
             return el('div', { className: `marketing-plat-card${isBest ? ' marketing-plat-best' : ''}` }, [
               el('div', { className: 'marketing-plat-header' }, [
-                el('span', { className: 'marketing-plat-emoji', style: `color: ${meta.color}` }, [meta.emoji]),
+                el('span', { className: `marketing-plat-emoji marketing-plat-badge-${pk}` }, [meta.emoji]),
                 el('span', { className: 'marketing-plat-name' }, [meta.label]),
                 isBest ? el('span', { className: 'marketing-plat-badge' }, ['⭐ Best']) : null,
               ]),
@@ -702,15 +709,16 @@ const definition = {
 
     /* ---------- Topic insights ---------- */
     const topicKeys = Object.keys(topicStats).sort((a, b) => topicStats[b].engagement - topicStats[a].engagement);
-    if (topicKeys.length >= 2) {
+    const hasMeaningfulTopics = topicKeys.some((tk) => topicStats[tk].engagement > 0 || topicStats[tk].posts >= 2);
+    if (topicKeys.length >= 2 && hasMeaningfulTopics) {
       const topicSection = el('div', { className: 'marketing-topics' }, [
         el('div', { className: 'marketing-section-title' }, ['🏷️ Topics That Resonate']),
         el('div', { className: 'marketing-topic-list' },
           topicKeys.slice(0, 8).map(tk => {
             const d = topicStats[tk];
             const avgEng = d.posts > 0 ? Math.round(d.engagement / d.posts) : 0;
-            return el('div', { className: 'marketing-topic-chip' }, [
-              el('span', { className: 'marketing-topic-name' }, [tk]),
+            return el('div', { className: 'marketing-topic-chip', title: tk }, [
+              el('span', { className: 'marketing-topic-name' }, [truncate(tk, 48)]),
               el('span', { className: 'marketing-topic-stat' }, [`${d.posts} · ${fmtNum(d.engagement)} eng · ${avgEng} avg`]),
             ]);
           })
@@ -719,8 +727,42 @@ const definition = {
       container.append(topicSection);
     }
 
-    /* ---------- Post cards ---------- */
+    /* ---------- Stage filter bar ---------- */
+    const stageCounts = { all: rows.length, idea: 0, drafting: 0, ready: 0, posted: 0, analyzing: 0 };
+    for (let i = 0; i < rows.length; i++) {
+      const cls = template.stageClass(cell(rows[i], cols.status));
+      if (stageCounts[cls] !== undefined) stageCounts[cls]++;
+    }
+
     const cardList = el('div', { className: 'marketing-card-list' });
+
+    const applyStageFilter = (stageKey) => {
+      _writerState.stageFilter = stageKey;
+      for (const btn of filterBar.querySelectorAll('.marketing-filter-btn')) {
+        btn.classList.toggle('active', btn.dataset.stage === stageKey);
+      }
+      for (const card of cardList.querySelectorAll('.marketing-card')) {
+        const show = stageKey === 'all' || card.dataset.stage === stageKey;
+        card.classList.toggle('hidden', !show);
+      }
+    };
+
+    const filterBar = el('div', { className: 'marketing-filter-bar', role: 'tablist', 'aria-label': 'Filter by pipeline stage' }, [
+      el('button', { type: 'button', className: `marketing-filter-btn${_writerState.stageFilter === 'all' ? ' active' : ''}`, dataset: { stage: 'all' } }, [`All (${stageCounts.all})`]),
+      ...STATUSES.map((st) => {
+        const key = template.stageClass(st);
+        return el('button', {
+          type: 'button',
+          className: `marketing-filter-btn${_writerState.stageFilter === key ? ' active' : ''}`,
+          dataset: { stage: key },
+        }, [`${st} (${stageCounts[key] || 0})`]);
+      }),
+    ]);
+
+    delegateEvent(filterBar, 'click', '.marketing-filter-btn', (_e, btn) => {
+      applyStageFilter(btn.dataset.stage || 'all');
+    });
+    container.append(filterBar);
 
     /* Delegated status cycling */
     delegateEvent(container, 'click', '.marketing-stage-btn', (e, btn) => {
@@ -728,7 +770,8 @@ const definition = {
       const card = btn.closest('.marketing-card');
       if (card) {
         const newCls = template.stageClass(next);
-        card.className = `marketing-card marketing-card-${newCls}`;
+        card.className = `marketing-card marketing-card-${newCls}${_writerState.stageFilter !== 'all' && _writerState.stageFilter !== newCls ? ' hidden' : ''}`;
+        card.dataset.stage = newCls;
       }
       emitEdit(Number(btn.dataset.rowIdx), cols.status, next);
     });
@@ -741,6 +784,7 @@ const definition = {
       const status    = cell(row, cols.status);
       const topic     = cell(row, cols.topic);
       const date      = cell(row, cols.date);
+      const formattedDate = date ? formatDateDisplay(date) : '';
       const likes     = parseNum(cell(row, cols.likes));
       const shares    = parseNum(cell(row, cols.shares));
       const comments  = parseNum(cell(row, cols.comments));
@@ -753,30 +797,34 @@ const definition = {
       const eng       = likes + shares + comments;
       const rate      = engRate(likes, shares, comments, views);
       const wc        = wordCount(postText);
+      const isVideoUrl = /youtu\.?be|youtube\.com/i.test(link);
 
       const statusBadge = el('button', {
+        type: 'button',
         className: `marketing-stage-btn marketing-stage-${cls}`,
         title: 'Click to cycle status',
         dataset: { rowIdx: String(rowIdx) },
       }, [status || 'Idea']);
 
       const platBadge = el('span', {
-        className: 'marketing-card-platform',
-        style: `color: ${platMeta.color}; background: ${platMeta.bg}`,
+        className: `marketing-card-platform marketing-plat-badge-${pk}`,
       }, [`${platMeta.emoji} ${platMeta.label}`]);
 
-      /* Engagement bar — only show for posted content */
-      const engBar = (cls === 'posted' || cls === 'analyzing') && eng > 0
+      /* Engagement bar — show for posted/analyzing content with engagement or views */
+      const engBar = (cls === 'posted' || cls === 'analyzing') && (eng > 0 || views > 0)
         ? el('div', { className: 'marketing-card-eng' }, [
             likes  ? el('span', { className: 'marketing-eng-stat', title: 'Likes' },    [`❤️ ${fmtNum(likes)}`])    : null,
             shares ? el('span', { className: 'marketing-eng-stat', title: 'Shares' },   [`🔄 ${fmtNum(shares)}`])   : null,
             comments ? el('span', { className: 'marketing-eng-stat', title: 'Comments' }, [`💬 ${fmtNum(comments)}`]) : null,
             views  ? el('span', { className: 'marketing-eng-stat', title: 'Views' },    [`👁 ${fmtNum(views)}`])    : null,
-            rate   ? el('span', { className: 'marketing-eng-rate', title: 'Engagement rate' }, [`${rate}%`]) : null,
+            eng > 0 && rate ? el('span', { className: 'marketing-eng-rate', title: 'Engagement rate' }, [`${rate}%`]) : null,
           ])
         : null;
 
-      const cardEl = el('div', { className: `marketing-card marketing-card-${cls}` }, [
+      const cardEl = el('div', {
+        className: `marketing-card marketing-card-${cls}${_writerState.stageFilter !== 'all' && _writerState.stageFilter !== cls ? ' hidden' : ''}`,
+        dataset: { stage: cls },
+      }, [
         el('div', { className: 'marketing-card-header' }, [
           platBadge,
           statusBadge,
@@ -785,8 +833,8 @@ const definition = {
         editableCell('div', { className: 'marketing-card-body' }, postText, rowIdx, cols.post),
         el('div', { className: 'marketing-card-meta' }, [
           el('span', { className: 'marketing-card-wc' }, [`${wc} words`]),
-          date ? el('span', { className: 'marketing-card-date' }, [date]) : null,
-          link ? el('a', { className: 'marketing-card-link', href: link, target: '_blank', rel: 'noopener noreferrer' }, ['🔗 Link']) : null,
+          formattedDate ? el('span', { className: 'marketing-card-date' }, [formattedDate]) : null,
+          link ? el('a', { className: 'marketing-card-link', href: link, target: '_blank', rel: 'noopener noreferrer' }, [isVideoUrl ? '▶ Watch' : '🔗 Open']) : null,
         ]),
         engBar,
         cols.takeaway >= 0 ? editableCell('div', { className: 'marketing-card-takeaway' }, takeaway ? `💡 ${takeaway}` : '', rowIdx, cols.takeaway, {

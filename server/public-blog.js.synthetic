@@ -2,15 +2,15 @@
   "workflows": [
     {
       "id": "public-blog-ssr-and-syndication",
-      "user_intent": "Fetch, sanitize, and render public Google Doc blog posts for SSR/RSS and notify syndication hubs",
+      "user_intent": "Fetch, sanitize, and render public Google Doc blog posts with related-post links and fallback OG cards for SSR/RSS and notify syndication hubs",
       "trigger": "network.http:public_blog_request",
       "steps": [
         "validate:doc_id",
         "external:fetch_public_google_doc",
-        "transform:sanitize_doc_html",
+        "transform:sanitize_doc_html_and_select_related_posts",
         "external:notify_websub_and_indexnow"
       ],
-      "outcome": "Sanitized SSR article HTML, metadata, and syndication pings delivered statelessly"
+      "outcome": "Sanitized SSR article HTML, related-post internal links, fallback OG SVG cards, and syndication pings delivered statelessly"
     }
   ]
 }

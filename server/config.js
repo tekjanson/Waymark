@@ -58,6 +58,11 @@ const config = {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  PUBLIC_BLOG_COMMENTS_SHEET_ID: (process.env.PUBLIC_BLOG_COMMENTS_SHEET_ID || '').trim(),
+  PUBLIC_BLOG_COMMENTS_DEFAULT_STATUS: (process.env.PUBLIC_BLOG_COMMENTS_DEFAULT_STATUS || 'Published').trim(),
+  PUBLIC_BLOG_COMMENTS_ACCESS_TOKEN: (process.env.PUBLIC_BLOG_COMMENTS_ACCESS_TOKEN || '').trim(),
+  PUBLIC_BLOG_COMMENTS_TOKEN_PATH: process.env.PUBLIC_BLOG_COMMENTS_TOKEN_PATH ||
+    path.join(os.homedir(), '.config', 'gcloud', 'waymark-oauth-token.json'),
 
   SCOPES: [
     'openid',
