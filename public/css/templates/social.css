@@ -9,7 +9,8 @@
   padding: 20px 16px;
   background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
   border-radius: var(--radius);
-  margin-bottom: 16px;
+  max-width: 760px;
+  margin: 0 auto 16px;
   color: #fff;
 }
 
@@ -49,7 +50,8 @@
 
 .social-feed {
   display: flex; flex-direction: column; gap: 12px;
-  max-width: 720px;
+  max-width: 760px;
+  margin: 0 auto;
 }
 
 .social-post {
@@ -242,6 +244,10 @@
 
 .social-directory .social-post {
   cursor: pointer;
+}
+
+.social-directory .social-feed {
+  max-width: 100%;
 }
 
 .social-directory .social-post:hover {
@@ -1767,12 +1773,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 8px 0 4px;
+  margin: 0 auto 12px;
   padding: 6px 10px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  max-width: 400px;
+  max-width: 760px;
 }
 
 .social-password-label {
@@ -1785,6 +1791,7 @@
 .social-password-input {
   flex: 1;
   min-width: 0;
+  max-width: 340px;
   padding: 4px 8px;
   font-size: 0.85rem;
   border: 1px solid var(--color-border);

@@ -1294,3 +1294,79 @@ test('interactive reader renders share bar, 3 related posts navigation, and live
   await page.waitForSelector('.blog-reader-page:not(.blog-reader-loading)', { timeout: 8000 });
   await expect(page.locator('.blog-reader-nav-title')).toContainText(relatedTitle.trim());
 });
+
+test('desktop engagement section tracks reading width, avoids overlap, and survives iframe fallback', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setupPublicApp(page);
+  await page.goto('/public/sheet-062/post/' + FIRST_POST_DOC_ID);
+  await page.waitForSelector('.blog-reader-page:not(.blog-reader-loading)', { timeout: 8000 });
+
+  // Reading width tracking: A− < A < A+
+  const widthBtns = page.locator('.blog-width-btn');
+  await widthBtns.nth(0).click();
+  const compactWidth = await page.locator('.blog-reader-engagement').evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await widthBtns.nth(1).click();
+  const defaultWidth = await page.locator('.blog-reader-engagement').evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await widthBtns.nth(2).click();
+  const wideWidth = await page.locator('.blog-reader-engagement').evaluate((el) => Math.round(el.getBoundingClientRect().width));
+
+  expect(compactWidth).toBeLessThan(defaultWidth);
+  expect(defaultWidth).toBeLessThan(wideWidth);
+
+  // Horizontal centering & zero overflow
+  const layout = await page.evaluate(() => {
+    const body = document.querySelector('.blog-reader-body');
+    const eng = document.querySelector('.blog-reader-engagement');
+    const share = document.querySelector('.blog-share-bar');
+    const related = document.querySelector('.blog-related-posts');
+    const comments = document.querySelector('.blog-comments-section');
+    const input = document.querySelector('.blog-comment-input');
+    const textarea = document.querySelector('.blog-comment-textarea');
+    const r = (node) => node.getBoundingClientRect();
+    return {
+      overflowX: body.scrollWidth > body.clientWidth,
+      leftGap: Math.round(r(eng).left - r(body).left),
+      rightGap: Math.round(r(body).right - r(eng).right),
+      shareBottom: r(share).bottom,
+      relatedTop: r(related).top,
+      relatedBottom: r(related).bottom,
+      commentsTop: r(comments).top,
+      inputWidth: r(input).width,
+      textareaResize: getComputedStyle(textarea).resize,
+      avatarCount: document.querySelectorAll('.blog-comment-avatar').length,
+      countBadgeText: document.querySelector('.blog-comments-count')?.textContent?.trim() || '',
+    };
+  });
+
+  expect(layout.overflowX).toBe(false);
+  expect(Math.abs(layout.leftGap - layout.rightGap)).toBeLessThanOrEqual(2);
+  expect(layout.shareBottom).toBeLessThanOrEqual(layout.relatedTop);
+  expect(layout.relatedBottom).toBeLessThanOrEqual(layout.commentsTop);
+  expect(layout.inputWidth).toBeLessThanOrEqual(360);
+  expect(layout.textareaResize).toBe('vertical');
+  expect(layout.avatarCount).toBeGreaterThanOrEqual(1);
+  expect(Number(layout.countBadgeText)).toBeGreaterThanOrEqual(1);
+
+  // Iframe fallback mode: article hidden, iframe never overlaps share bar
+  const fallback = await page.evaluate(() => {
+    const article = document.querySelector('.blog-reader-article');
+    const iframe = document.querySelector('.blog-reader-iframe');
+    const share = document.querySelector('.blog-share-bar');
+    article.innerHTML = '';
+    article.classList.add('hidden');
+    iframe.classList.remove('hidden');
+    iframe.srcdoc = '<!doctype html><html><body><p>Fallback preview</p></body></html>';
+    const iframeRect = iframe.getBoundingClientRect();
+    const shareRect = share.getBoundingClientRect();
+    return {
+      articleHidden: article.classList.contains('hidden'),
+      iframeBottom: iframeRect.bottom,
+      shareTop: shareRect.top,
+      iframeHeight: iframeRect.height,
+    };
+  });
+
+  expect(fallback.articleHidden).toBe(true);
+  expect(fallback.iframeHeight).toBeGreaterThanOrEqual(520);
+  expect(fallback.iframeBottom).toBeLessThanOrEqual(fallback.shareTop + 1);
+});

@@ -429,6 +429,9 @@ function applyReadingMode(article, idx, btns) {
   const mode = READING_MODES[idx];
   article.style.setProperty('--blog-col', mode.col);
   article.style.setProperty('--blog-font', mode.font);
+  if (article.parentElement) {
+    article.parentElement.style.setProperty('--blog-col', mode.col);
+  }
   setRaw(BLOG_WIDTH_KEY, String(idx));
   btns.forEach((b, i) => b.classList.toggle('blog-width-btn-active', i === idx));
 }
@@ -518,7 +521,7 @@ function buildSocialShareBar(sheetId, docId, titleText) {
 
   const copyBtn = el('button', {
     type: 'button',
-    className: 'blog-share-chip',
+    className: 'blog-share-chip blog-share-chip-primary',
     on: {
       async click() {
         const ok = await copyToClipboard(canonicalUrl);
@@ -536,8 +539,7 @@ function buildSocialShareBar(sheetId, docId, titleText) {
     { label: 'RSS', href: rssUrl },
   ];
 
-  return el('nav', { className: 'blog-share-bar', 'aria-label': 'Share this post' }, [
-    el('span', { className: 'blog-share-label' }, ['Share:']),
+  const chips = el('div', { className: 'blog-share-chips' }, [
     copyBtn,
     ...shareItems.map((item) =>
       el('a', {
@@ -547,6 +549,11 @@ function buildSocialShareBar(sheetId, docId, titleText) {
         rel: 'noopener noreferrer',
       }, [item.label])
     ),
+  ]);
+
+  return el('nav', { className: 'blog-share-bar', 'aria-label': 'Share this post' }, [
+    el('span', { className: 'blog-share-label' }, ['Share']),
+    chips,
   ]);
 }
 
@@ -593,9 +600,12 @@ function buildCommentsSection(sheetId, docId, postData, myCount) {
   const bskyUri = resolveBskyAtUri(postData?.blueskyThread || '');
 
   const section = el('section', { className: 'blog-comments-section', 'aria-label': 'Comments' });
-  const headingRow = el('div', { className: 'blog-comments-header' }, [
+  const countEl = el('span', { className: 'blog-comments-count hidden' });
+  const titleGroup = el('div', { className: 'blog-comments-title-group' }, [
     el('h2', { className: 'blog-section-heading' }, ['Discussion']),
+    countEl,
   ]);
+  const headingRow = el('div', { className: 'blog-comments-header' }, [titleGroup]);
   const waymarkPane = el('div', { className: 'blog-comments-pane' });
   const bskyPane = el('div', { className: 'blog-comments-pane hidden' });
 
@@ -663,14 +673,22 @@ function buildCommentsSection(sheetId, docId, postData, myCount) {
 
   function renderCommentsList(comments) {
     listEl.innerHTML = '';
+    if (comments && comments.length > 0) {
+      countEl.textContent = String(comments.length);
+      countEl.classList.remove('hidden');
+    } else {
+      countEl.classList.add('hidden');
+    }
     if (!comments || comments.length === 0) {
       listEl.appendChild(el('p', { className: 'blog-comments-empty' }, ['No comments yet. Start the conversation below.']));
       return;
     }
     for (const c of comments) {
+      const initial = (c.author || 'R').trim().charAt(0).toUpperCase() || 'R';
       listEl.appendChild(
         el('article', { className: 'blog-comment-item' }, [
           el('div', { className: 'blog-comment-meta' }, [
+            el('span', { className: 'blog-comment-avatar', 'aria-hidden': 'true' }, [initial]),
             el('strong', { className: 'blog-comment-author' }, [c.author || 'Reader']),
             c.date ? el('span', { className: 'blog-comment-date' }, [c.date]) : null,
           ].filter(Boolean)),
@@ -788,13 +806,16 @@ function buildCommentsSection(sheetId, docId, postData, myCount) {
         if (replies.length === 0) {
           bskyPane.appendChild(el('p', { className: 'blog-comments-empty' }, ['No Bluesky replies yet.']));
         } else {
+          const bskyList = el('div', { className: 'blog-comments-list' });
           for (const r of replies.slice(0, 15)) {
             const post = r?.post;
             if (!post?.record?.text) continue;
             const handle = post.author?.displayName || post.author?.handle || 'Bluesky user';
-            bskyPane.appendChild(
+            const initial = String(handle).trim().charAt(0).toUpperCase() || 'B';
+            bskyList.appendChild(
               el('article', { className: 'blog-comment-item' }, [
                 el('div', { className: 'blog-comment-meta' }, [
+                  el('span', { className: 'blog-comment-avatar', 'aria-hidden': 'true' }, [initial]),
                   el('strong', { className: 'blog-comment-author' }, [handle]),
                   post.author?.handle ? el('span', { className: 'blog-comment-date' }, [`@${post.author.handle}`]) : null,
                 ].filter(Boolean)),
@@ -802,9 +823,12 @@ function buildCommentsSection(sheetId, docId, postData, myCount) {
               ])
             );
           }
+          bskyPane.appendChild(bskyList);
         }
         bskyPane.appendChild(
-          el('a', { className: 'blog-share-chip', href: bskyPostLink, target: '_blank', rel: 'noopener noreferrer' }, ['Reply on Bluesky ↗'])
+          el('div', { className: 'blog-comments-bsky-footer' }, [
+            el('a', { className: 'blog-share-chip', href: bskyPostLink, target: '_blank', rel: 'noopener noreferrer' }, ['Reply on Bluesky ↗']),
+          ])
         );
       })
       .catch(() => {
@@ -875,6 +899,7 @@ async function showReader(docId, titleText, metaText, sheetId, postData) {
 
   // Reset article + iframe + engagement state
   r.article.innerHTML = '';
+  r.article.classList.remove('hidden');
   r.iframe.src = '';
   r.iframe.removeAttribute('srcdoc');
   r.iframe.classList.add('hidden');
@@ -914,6 +939,7 @@ async function showReader(docId, titleText, metaText, sheetId, postData) {
     if (myCount !== _showCount) return;
     // OAuth export failed — fall back to preview iframe
     r.article.innerHTML = '';
+    r.article.classList.add('hidden');
     r.iframe.removeAttribute('sandbox');
     r.iframe.src = docEmbedUrl(docId);
     r.iframe.classList.remove('hidden');
